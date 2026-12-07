@@ -1,0 +1,14 @@
+global:
+  scrape_interval: 2s
+
+scrape_configs:
+  - job_name: sfu
+    metrics_path: /metrics
+    static_configs:
+      - targets: ["host.docker.internal:8090"]
+    # Needed when the SFU runs with SFU_ROOM_SECRET. Create the file first:
+    #   roomtoken -role metrics -ttl 24h   (the output goes in metrics-token.txt, token only)
+    # For an open SFU (no secret) delete the next three lines.
+    authorization:
+      type: Bearer
+      credentials_file: /etc/prometheus/metrics-token.txt

@@ -1,0 +1,20 @@
+name: calllab
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: calllab-postgres
+    environment:
+      POSTGRES_USER: calllab
+      POSTGRES_DB: calllab
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?run db/up.ps1 to create db/.env}
+    ports:
+      - "127.0.0.1:54329:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "calllab", "-d", "calllab"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+volumes:
+  pgdata:

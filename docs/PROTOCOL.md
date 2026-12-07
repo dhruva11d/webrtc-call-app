@@ -1,0 +1,104 @@
+# Control protocol v1 (draft for your review)
+
+How the app and the backend talk. **Nothing here is implemented yet** except the database rules behind `call.start`, `call.accept` and ring expiry (`internal/calls`). Media signaling (offer and answer to the SFU) stays as it is today.
+
+## 1. Rules for every message
+1. The server is the only authority on call state. A client message is a **request**; the answer is the call's **real** state.
+2. Every request has an `id` chosen by the client (a UUID). Sending the same `id` again returns the same result and changes nothing.
+3. Unknown fields are ignored. An unknown `type` gets `error` with code `unknown_type`. A message without `"v": 1` gets `bad_version` and the socket closes.
+4. Times are RFC 3339 UTC strings from the server clock. The phone never uses its own clock to decide that something expired.
+5. Tokens never appear in a URL or a log.
+6. Limits: HTTP body 16 KB, WebSocket message 8 KB.
+
+## 2. HTTP API
+JSON in and out. Authenticated endpoints need `Authorization: Bearer ACCESS_TOKEN`.
+Errors: `{"error":"code","message":"text for a developer"}`.
+
+**Built so far** (`internal/auth`, served by `cmd/api`): register, login, refresh, logout, change password. The other rows are not built yet. Any endpoint can also answer `bad_request` 400, `internal` 500; register also `invalid_display_name` 400; signed-in endpoints also `unauthorized` 401. The register, login, refresh and password endpoints share one limit of 20 requests per minute per address.
+
+A refresh token works **once**. If the app loses the reply and sends the old one again, the login is revoked and the user signs in again: the app must save the new token before doing anything else, and must not run two refreshes at once.
+
+| Method and path | Auth | Request | Success | Error codes |
+|---|---|---|---|---|
+| `POST /v1/register` | no | `username`, `display_name`, `password` | 201 session | `username_taken` 409, `weak_password` 400, `invalid_username` 400, `rate_limited` 429 |
+| `POST /v1/session` | no | `username`, `password` | 200 session | `bad_credentials` 401 (also for unknown user and while locked), `rate_limited` 429 |
+| `POST /v1/session/refresh` | no | `refresh_token` | 200 session | `invalid_refresh` 401 |
+| `DELETE /v1/session` | yes | | 204 | |
+| `POST /v1/me/password` | yes | `current_password`, `new_password` | 200 session; all others revoked | `bad_credentials` 401, `weak_password` 400 |
+| `DELETE /v1/me` | yes | `password` | 204 | `bad_credentials` 401 |
+| `POST /v1/invite` | yes | | 201 `code`, `link`; the old code stops working | `rate_limited` 429 |
+| `POST /v1/invite/redeem` | yes | `code` | 200 `user {id, display_name}` | `invalid_code` 404 (also revoked), `own_code` 400, `rate_limited` 429 |
+| `GET /v1/connections` | yes | | 200 `[{id, display_name}]` | |
+| `DELETE /v1/connections/{user_id}` | yes | | 204 | |
+| `PUT /v1/devices/current` | yes | `push_token`, `app_version` | 204 | |
+| `GET /v1/calls/{call_id}` | yes | | 200 call | `not_found` 404 (also if you are not a participant) |
+
+`session` = `{"access_token", "access_expires_at", "refresh_token", "user": {"id","username","display_name"}}`.
+`call` = `{"id","state","end_reason","role","peer":{"id","display_name"},"deadline","created_at"}`.
+
+## 3. WebSocket `/v1/events`
+The first message must be `hello` within 5 s, otherwise the server closes the socket.
+
+Client to server:
+| type | fields | meaning |
+|---|---|---|
+| `hello` | `access_token` | authenticate this socket |
+| `call.start` | `to_user_id` | ring a connected person |
+| `call.received` | `call_id` | my phone is showing the incoming call |
+| `call.accept` / `call.decline` | `call_id` | callee only |
+| `call.cancel` | `call_id` | caller, before the call is accepted |
+| `call.end` | `call_id` | either side, after accept |
+| `media.state` | `call_id`, `state`: `connecting`, `connected`, `lost` | what this phone's media connections are doing |
+| `peer.state` | `call_id`, `muted`, `camera_off` | forwarded to the other side, not stored |
+| `ping` | | every 15 s |
+
+Server to client:
+| type | fields |
+|---|---|
+| `hello.ok` | `open_call` (a `call` object or null) |
+| `call.incoming` | `call_id`, `from {id, display_name}`, `expires_at` |
+| `call.ringing` | `call_id` |
+| `call.accepted` | `call_id`, `media {sfu_url, token, room, publish_as, watch}` |
+| `call.state` | `call_id`, `state`, `end_reason`; also the reply to a request, then with `reply_to` |
+| `peer.state` | `call_id`, `muted`, `camera_off` |
+| `error` | `reply_to`, `code`: `not_connected`, `caller_busy`, `not_found`, `rate_limited`, `unknown_type`, `bad_version` |
+| `pong` | |
+
+Envelope example: `{"v":1,"type":"call.accept","id":"0f7c...","call_id":"9a1e..."}`
+
+A **busy callee is not an error**: the caller gets `call.state` with `state: "ended"`, `end_reason: "busy"`. A caller who is already in a call gets `error caller_busy` and no call is created.
+
+## 4. States
+`ringing`, `connecting`, `active`, `reconnecting`, `ended`; `end_reason`: `unavailable`, `busy`, `declined`, `cancelled`, `missed`, `failed`, `dropped`, `completed`. Transitions and timers: `PRODUCT_DESIGN.md` section 6. `created` is reserved for the moment before the push is handed over (phase P5); today a call starts in `ringing`.
+
+## 5. Lost connections: send the current truth, no replay
+A socket that misses two pings is closed. The server stores no event queue. On reconnect the client sends `hello` and rebuilds from the answer:
+- `hello.ok.open_call` is the call the user is in now, or null. The `call` object also carries `peer_ringing` (the callee's phone has confirmed it is ringing), so a caller does not lose that status.
+- If the app was showing a call that is **not** in `open_call`, that call ended while it was away: it asks `GET /v1/calls/{id}` to learn why.
+- `peer.state` (muted, camera off) is not stored: each phone sends it again when media is restored.
+- An incoming call that was missed entirely is covered by the push notification.
+
+Event replay would be added when something exists that a snapshot cannot rebuild, such as chat.
+
+## 6. Decisions on the open questions (2026-12-03)
+| # | Question | Decision |
+|---|---|---|
+| Q1 | Replay missed events, or send the current call? | **Accepted:** current call only (section 5) |
+| Q2 | Access token: opaque random value, or JWT? | **Decided:** a JWT that carries a session id which the server also checks (section 7) |
+| Q3 | Timers | **Accepted:** ring 45 s, connect 20 s, reconnect 30 s |
+| Q4 | Callee with no registered device and no open app | **Accepted:** the call ends at once as `unavailable` |
+
+## 7. Tokens (to be built in phase P1)
+**Access token:** a JWT signed with HMAC-SHA256, valid 15 minutes. Claims: `sub` (user id), `sid` (the login's session family, `sessions.family_id`), `iat`, `exp`, `iss`, `aud`.
+
+The server accepts it only if **all** of these hold:
+1. The algorithm is exactly `HS256`. The token's own header never chooses how it is verified, so `none` and every other value are refused.
+2. The signature matches the key in `CALL_JWT_SECRET` (at least 32 random bytes, never in git or logs).
+3. `exp` is in the future; `iss` and `aud` are the expected values.
+4. The session family `sid` is still live in the database: not revoked, with an unexpired refresh token.
+
+Step 4 makes logout, password change and theft response immediate. `sid` names the family, not one refresh row, so rotating the refresh token does not cut off a valid access token. When a family is revoked the server also closes its open WebSocket. The payload is readable by whoever holds the token: put nothing private in it.
+
+**Refresh token:** not a JWT. A random value of at least 256 bits, stored only as a hash, replaced on every use; reusing an old one revokes the whole family.
+
+Idempotency (rule 2) needs a small table of processed request ids per user, kept 24 hours; it arrives as migration `0002` in phase P2.

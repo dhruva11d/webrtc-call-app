@@ -1,0 +1,4 @@
+node_modules/
+out*/
+gate-*.png
+gate-*.json

@@ -1,0 +1,13 @@
+calllogs/
+bin/
+
+# Local-only tooling and notes, same convention as the old webrtc-lab repo
+quality/
+.githooks/
+.claude/
+CLAUDE.md
+
+# Secrets and build output
+.env
+*.exe
+node_modules/

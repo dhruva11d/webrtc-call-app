@@ -1,0 +1,15 @@
+[Unit]
+Description=SFU lab
+After=network-online.target
+
+[Service]
+User=sfu
+EnvironmentFile=/etc/sfu.env
+ExecStart=/opt/sfu/sfu -addr 127.0.0.1:8090 -web /opt/sfu/web -udp-port 50000 -viewer-udp-ports 50001-50100 -public-ip ${PUBLIC_IP}
+Restart=on-failure
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+
+[Install]
+WantedBy=multi-user.target

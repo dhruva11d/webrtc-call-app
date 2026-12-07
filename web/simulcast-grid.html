@@ -1,0 +1,85 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>Room grid</title>
+<style>
+body{font-family:sans-serif;margin:16px}
+#tiles{display:grid;grid-template-columns:repeat(auto-fill,minmax(320px,1fr));gap:12px}
+.tile video{width:100%;background:#000;display:block}
+.tile small{display:block;font-family:monospace;color:#444}
+pre{background:#f4f4f4;padding:8px}
+</style>
+</head><body>
+<h3>Room grid: watch every live publisher in a room</h3>
+<p>Open with <code>simulcast-grid.html?room=demo&amp;token=...</code>. Tiles appear and disappear as people publish and leave.</p>
+<div id="tiles"></div>
+<pre id="log"></pre>
+<script>
+const params = new URLSearchParams(location.search);
+const room = params.get("room") || "default";
+const token = params.get("token") || "";
+const qs = extra => new URLSearchParams({ room, ...(token ? { token } : {}), ...extra }).toString();
+const log = m => { document.getElementById("log").textContent += new Date().toISOString().slice(11, 23) + " " + m + "\n"; };
+const tiles = new Map();
+
+async function addTile(user) {
+  if (tiles.has(user)) return;
+  const el = document.createElement("div");
+  el.className = "tile";
+  el.innerHTML = `<video autoplay muted playsinline></video><small></small>`;
+  el.querySelector("small").textContent = user;
+  const tile = { el, pc: new RTCPeerConnection({ iceServers: [] }), timer: null };
+  tiles.set(user, tile);
+  document.getElementById("tiles").appendChild(el);
+  const pc = tile.pc;
+  pc.ontrack = e => { el.querySelector("video").srcObject = e.streams[0] || new MediaStream([e.track]); };
+  pc.onconnectionstatechange = () => {
+    log(`${user}: ${pc.connectionState}`);
+    if (pc.connectionState === "failed" || pc.connectionState === "closed") removeTile(user);
+  };
+  try {
+    pc.addTransceiver("video", { direction: "recvonly" });
+    await pc.setLocalDescription(await pc.createOffer());
+    await new Promise(r => { if (pc.iceGatheringState === "complete") r(); else pc.onicegatheringstatechange = () => pc.iceGatheringState === "complete" && r(); });
+    const res = await fetch("/simulcast-sub?" + qs({ from: user, layer: "h" }), { method: "POST", body: JSON.stringify(pc.localDescription) });
+    if (!res.ok) throw new Error(`subscribe HTTP ${res.status}: ${await res.text()}`);
+    const subId = res.headers.get("X-Sub-Id");
+    await fetch("/simulcast-select?" + new URLSearchParams({ id: subId, layer: "auto", policy: "bwe", ...(token ? { token } : {}) }), { method: "POST" });
+    await pc.setRemoteDescription(await res.json());
+    log(`${user}: subscribed as ${subId}, auto (bwe)`);
+    let prev = 0;
+    tile.timer = setInterval(async () => {
+      (await pc.getStats()).forEach(s => {
+        if (s.type === "inbound-rtp" && s.kind === "video") {
+          const kbps = prev ? (s.bytesReceived - prev) * 8 / 2000 : 0; prev = s.bytesReceived;
+          el.querySelector("small").textContent = `${user}: ${kbps.toFixed(0)} kbps ${s.frameWidth || "-"}x${s.frameHeight || "-"} fps=${s.framesPerSecond ?? "-"}`;
+        }
+      });
+    }, 2000);
+  } catch (e) {
+    log(`${user}: ${e.message}`);
+    removeTile(user);
+  }
+}
+
+function removeTile(user) {
+  const tile = tiles.get(user);
+  if (!tile) return;
+  tiles.delete(user);
+  clearInterval(tile.timer);
+  tile.pc.close();
+  tile.el.remove();
+}
+
+let denied = false;
+async function poll() {
+  if (denied) return;
+  try {
+    const res = await fetch("/simulcast-room?" + qs({}));
+    if (res.status === 401) { denied = true; log("token rejected: ask for a viewer token for room " + room); return; }
+    const live = (await res.json()).publishers;
+    live.forEach(u => addTile(u));
+    [...tiles.keys()].filter(u => !live.includes(u)).forEach(removeTile);
+  } catch (e) { /* server restarting */ }
+}
+poll();
+setInterval(poll, 3000);
+</script></body></html>

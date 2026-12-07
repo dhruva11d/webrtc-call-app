@@ -1,0 +1,6 @@
+{
+  "name": "gate-run",
+  "private": true,
+  "type": "module",
+  "dependencies": { "puppeteer-core": "24.2.0" }
+}

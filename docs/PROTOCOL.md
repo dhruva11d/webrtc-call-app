@@ -14,7 +14,9 @@ How the app and the backend talk. **Nothing here is implemented yet** except the
 JSON in and out. Authenticated endpoints need `Authorization: Bearer ACCESS_TOKEN`.
 Errors: `{"error":"code","message":"text for a developer"}`.
 
-**Built so far** (`internal/auth`, served by `cmd/api`): register, login, refresh, logout, change password. The other rows are not built yet. Any endpoint can also answer `bad_request` 400, `internal` 500; register also `invalid_display_name` 400; signed-in endpoints also `unauthorized` 401. The register, login, refresh and password endpoints share one limit of 20 requests per minute per address.
+**Built so far** (served by `cmd/api`): register, login, refresh, logout, change password, delete account (`internal/auth`); create and redeem an invite code, list and remove connections (`internal/invites`); register the phone for push (`internal/devices`). The other rows are not built yet. Any endpoint can also answer `bad_request` 400, `internal` 500; register also `invalid_display_name` 400; signed-in endpoints also `unauthorized` 401. The register, login, refresh and password endpoints share one limit of 20 requests per minute per address; the invite endpoints (except the list) share another of 30.
+
+**Forgotten password:** there is no email, so there is no endpoint. The operator runs `deploy\resetpw.ps1` (see `RUNBOOK.md` section 4c). It sets a new password, clears any lock and ends every login of that user.
 
 A refresh token works **once**. If the app loses the reply and sends the old one again, the login is revoked and the user signs in again: the app must save the new token before doing anything else, and must not run two refreshes at once.
 
@@ -23,14 +25,16 @@ A refresh token works **once**. If the app loses the reply and sends the old one
 | `POST /v1/register` | no | `username`, `display_name`, `password` | 201 session | `username_taken` 409, `weak_password` 400, `invalid_username` 400, `rate_limited` 429 |
 | `POST /v1/session` | no | `username`, `password` | 200 session | `bad_credentials` 401 (also for unknown user and while locked), `rate_limited` 429 |
 | `POST /v1/session/refresh` | no | `refresh_token` | 200 session | `invalid_refresh` 401 |
-| `DELETE /v1/session` | yes | | 204 | |
+| `DELETE /v1/session` | yes | | 204; also unregisters the user's phone for push, so the next person to sign in on it is not rung for this user's calls | |
 | `POST /v1/me/password` | yes | `current_password`, `new_password` | 200 session; all others revoked | `bad_credentials` 401, `weak_password` 400 |
-| `DELETE /v1/me` | yes | `password` | 204 | `bad_credentials` 401 |
-| `POST /v1/invite` | yes | | 201 `code`, `link`; the old code stops working | `rate_limited` 429 |
-| `POST /v1/invite/redeem` | yes | `code` | 200 `user {id, display_name}` | `invalid_code` 404 (also revoked), `own_code` 400, `rate_limited` 429 |
-| `GET /v1/connections` | yes | | 200 `[{id, display_name}]` | |
-| `DELETE /v1/connections/{user_id}` | yes | | 204 | |
-| `PUT /v1/devices/current` | yes | `push_token`, `app_version` | 204 | |
+| `DELETE /v1/me` | yes | `password` | 204; the user and everything they own are removed for good (logins, codes, device, connections, call history), and the username is free again | `bad_credentials` 401, `in_call` 409 (end the call first) |
+| `POST /v1/invite` | yes | | 201 `{"code"}`, shown once; the old code stops working but existing connections stay | `rate_limited` 429 |
+| `POST /v1/invite/redeem` | yes | `code` | 200 `{"user": {id, display_name}, "already_connected": bool}` | `invalid_code` 404 (also revoked, malformed, unknown), `own_code` 400, `rate_limited` 429 |
+| `GET /v1/connections` | yes | | 200 `[{id, display_name}]`, `[]` when empty; names only, never usernames | |
+| `DELETE /v1/connections/{user_id}` | yes | | 204; new calls are blocked both ways, a call already running is not cut | `not_found` 404 (also if you were never connected), `rate_limited` 429 |
+
+Invite codes: 128 random bits in 26 characters of `A-Z` and `2-7`, shown as `ABCD-EFGH-...` (the last block has 2). When redeeming, case, spaces and hyphens do not matter. The server keeps only a hash, so a lost code cannot be shown again: make a new one. One code serves any number of people until it is replaced. Redeeming a code of someone you are already connected to is not an error: `already_connected` is `true` and nothing changes, so a retry after a lost reply is harmless. Redeeming after a removal connects again. A `link` (deep link) is added when the app can open links (phase P4).
+| `PUT /v1/devices/current` | yes | `push_token` (1 to 4096 characters), `app_version` (at most 32) | 204, no body; one device per user, registering again replaces it; a token already held by another account moves to this one | `invalid_device` 400, `rate_limited` 429 |
 | `GET /v1/calls/{call_id}` | yes | | 200 call | `not_found` 404 (also if you are not a participant) |
 
 `session` = `{"access_token", "access_expires_at", "refresh_token", "user": {"id","username","display_name"}}`.
@@ -66,7 +70,7 @@ Server to client:
 
 Envelope example: `{"v":1,"type":"call.accept","id":"0f7c...","call_id":"9a1e..."}`
 
-A **busy callee is not an error**: the caller gets `call.state` with `state: "ended"`, `end_reason: "busy"`. A caller who is already in a call gets `error caller_busy` and no call is created.
+A **busy callee is not an error**: the caller gets `call.state` with `state: "ended"`, `end_reason: "busy"`. A caller who is already in a call gets `error caller_busy` and no call is created. Calling someone you are not connected to (never connected, removed, or an id that does not exist) always gets `error not_connected`, checked **before** busy, so a stranger cannot learn whether a person exists or is in a call.
 
 ## 4. States
 `ringing`, `connecting`, `active`, `reconnecting`, `ended`; `end_reason`: `unavailable`, `busy`, `declined`, `cancelled`, `missed`, `failed`, `dropped`, `completed`. Transitions and timers: `PRODUCT_DESIGN.md` section 6. `created` is reserved for the moment before the push is handed over (phase P5); today a call starts in `ringing`.

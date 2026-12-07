@@ -1,8 +1,8 @@
 // Package calls owns the call state machine. Postgres holds the truth: every transition is one
 // statement or transaction that changes a call only if it is still in the expected state.
 //
-// Phase P0 holds only start, accept and ring expiry. Not here yet: the connection check (P1), push,
-// decline, cancel, end and the later states (P2).
+// Only start, accept and ring expiry exist so far. Not here yet: push, decline, cancel, end and the
+// later states (P2).
 package calls
 
 import (
@@ -30,6 +30,9 @@ var (
 	ErrCallerBusy = errors.New("you are already in a call")
 	ErrSelfCall   = errors.New("you cannot call yourself")
 	ErrNotFound   = errors.New("no such call for this user")
+	// ErrNotConnected is also what a stranger gets for someone who does not exist or is busy, so a
+	// call attempt can never be used to learn anything about a person.
+	ErrNotConnected = errors.New("you are not connected to that person")
 )
 
 type Call struct {
@@ -77,6 +80,18 @@ func (s *Store) Start(ctx context.Context, callerID, calleeID string, ringFor ti
 func (s *Store) insert(ctx context.Context, callerID, calleeID, state, reason string, ringFor time.Duration) (Call, error) {
 	call := Call{State: state, EndReason: reason}
 	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		// The share lock holds off a removal until this call is saved, so a connection cannot be removed
+		// half way through starting a call that was allowed a moment earlier.
+		var connected bool
+		if err := tx.QueryRow(ctx, `
+			SELECT EXISTS (SELECT 1 FROM connections
+			               WHERE user_low = least($1::uuid, $2::uuid) AND user_high = greatest($1::uuid, $2::uuid)
+			                 AND removed_at IS NULL FOR SHARE)`, callerID, calleeID).Scan(&connected); err != nil {
+			return err
+		}
+		if !connected {
+			return ErrNotConnected
+		}
 		err := tx.QueryRow(ctx, `
 			INSERT INTO calls (initiator_id, state, end_reason, ended_at, state_deadline)
 			VALUES ($1, $2, nullif($3, ''),

@@ -26,6 +26,33 @@ func newUser(t *testing.T, pool *pgxpool.Pool, name string) string {
 	return id
 }
 
+func connect(t *testing.T, pool *pgxpool.Pool, a, b string) {
+	t.Helper()
+	_, err := pool.Exec(context.Background(),
+		"INSERT INTO connections (user_low, user_high) VALUES (least($1::uuid, $2::uuid), greatest($1::uuid, $2::uuid))", a, b)
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+func disconnect(t *testing.T, pool *pgxpool.Pool, a, b string) {
+	t.Helper()
+	_, err := pool.Exec(context.Background(),
+		"UPDATE connections SET removed_at = now() WHERE user_low = least($1::uuid, $2::uuid) AND user_high = greatest($1::uuid, $2::uuid)", a, b)
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+func countCalls(t *testing.T, pool *pgxpool.Pool) int {
+	t.Helper()
+	var n int
+	if err := pool.QueryRow(context.Background(), "SELECT count(*) FROM calls").Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	return n
+}
+
 func setup(t *testing.T) (*Store, *pgxpool.Pool) {
 	pool := dbtest.Migrated(t)
 	return NewStore(pool), pool
@@ -61,12 +88,10 @@ func together(a, b func()) {
 	var wg sync.WaitGroup
 	gun := make(chan struct{})
 	for _, f := range []func(){a, b} {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+		wg.Go(func() {
 			<-gun
 			f()
-		}()
+		})
 	}
 	close(gun)
 	wg.Wait()
@@ -79,6 +104,8 @@ func TestTwoPeopleCallingOneUserAtOnceRingOnlyOnce(t *testing.T) {
 		ravi := newUser(t, pool, fmt.Sprintf("ravi_%d", i))
 		meena := newUser(t, pool, fmt.Sprintf("meena_%d", i))
 		john := newUser(t, pool, fmt.Sprintf("john_%d", i))
+		connect(t, pool, meena, ravi)
+		connect(t, pool, john, ravi)
 		var c1, c2 Call
 		var e1, e2 error
 		together(
@@ -101,6 +128,7 @@ func TestTwoUsersCallingEachOtherAtOnceGiveOneCallAndNoDeadlock(t *testing.T) {
 	for i := range 20 {
 		a := newUser(t, pool, fmt.Sprintf("a_%d", i))
 		b := newUser(t, pool, fmt.Sprintf("b_%d", i))
+		connect(t, pool, a, b)
 		var c1, c2 Call
 		var e1, e2 error
 		together(
@@ -117,6 +145,8 @@ func TestTwoUsersCallingEachOtherAtOnceGiveOneCallAndNoDeadlock(t *testing.T) {
 func TestAUserBeingRungCannotStartACall(t *testing.T) {
 	s, pool := setup(t)
 	ravi, meena, asha := newUser(t, pool, "ravi"), newUser(t, pool, "meena"), newUser(t, pool, "asha")
+	connect(t, pool, meena, ravi)
+	connect(t, pool, ravi, asha)
 	start(t, s, meena, ravi)
 	if _, err := s.Start(context.Background(), ravi, asha, ring); !errors.Is(err, ErrCallerBusy) {
 		t.Fatalf("want ErrCallerBusy, got %v", err)
@@ -126,6 +156,7 @@ func TestAUserBeingRungCannotStartACall(t *testing.T) {
 func TestEndingACallFreesBothUsersEvenIfTheCodeForgets(t *testing.T) {
 	s, pool := setup(t)
 	ravi, meena := newUser(t, pool, "ravi"), newUser(t, pool, "meena")
+	connect(t, pool, meena, ravi)
 	first := start(t, s, meena, ravi)
 	// Deliberately touch only the call row, as buggy code would.
 	if _, err := pool.Exec(context.Background(), "UPDATE calls SET state='ended', end_reason='completed', ended_at=now() WHERE id=$1", first.ID); err != nil {
@@ -139,6 +170,7 @@ func TestEndingACallFreesBothUsersEvenIfTheCodeForgets(t *testing.T) {
 func TestAnEndedCallCannotComeBack(t *testing.T) {
 	s, pool := setup(t)
 	ravi, meena := newUser(t, pool, "ravi"), newUser(t, pool, "meena")
+	connect(t, pool, meena, ravi)
 	c := start(t, s, meena, ravi)
 	overdue(t, pool, c.ID)
 	if _, err := s.ExpireRinging(context.Background()); err != nil {
@@ -153,6 +185,7 @@ func TestAnEndedCallCannotComeBack(t *testing.T) {
 func TestAcceptInTimeConnectsAndARepeatIsHarmless(t *testing.T) {
 	s, pool := setup(t)
 	ravi, meena := newUser(t, pool, "ravi"), newUser(t, pool, "meena")
+	connect(t, pool, meena, ravi)
 	c := start(t, s, meena, ravi)
 	for range 2 {
 		got, err := s.Accept(context.Background(), c.ID, ravi, 20*time.Second)
@@ -168,6 +201,7 @@ func TestAcceptInTimeConnectsAndARepeatIsHarmless(t *testing.T) {
 func TestAcceptAfterTheDeadlineIsMissedEvenIfNoTimerRan(t *testing.T) {
 	s, pool := setup(t)
 	ravi, meena := newUser(t, pool, "ravi"), newUser(t, pool, "meena")
+	connect(t, pool, meena, ravi)
 	c := start(t, s, meena, ravi)
 	overdue(t, pool, c.ID)
 	got, err := s.Accept(context.Background(), c.ID, ravi, 20*time.Second)
@@ -182,6 +216,7 @@ func TestAcceptAfterTheDeadlineIsMissedEvenIfNoTimerRan(t *testing.T) {
 func TestOnlyTheCalleeCanAccept(t *testing.T) {
 	s, pool := setup(t)
 	ravi, meena, john := newUser(t, pool, "ravi"), newUser(t, pool, "meena"), newUser(t, pool, "john")
+	connect(t, pool, meena, ravi)
 	c := start(t, s, meena, ravi)
 	for _, who := range []string{meena, john} {
 		if _, err := s.Accept(context.Background(), c.ID, who, time.Second); !errors.Is(err, ErrNotFound) {
@@ -197,8 +232,11 @@ func TestOnlyTheCalleeCanAccept(t *testing.T) {
 func TestAfterARestartOverdueCallsEndAndOthersKeepTheirDeadline(t *testing.T) {
 	s, pool := setup(t)
 	ctx := context.Background()
-	late := start(t, s, newUser(t, pool, "amy"), newUser(t, pool, "bob"))
-	early := start(t, s, newUser(t, pool, "cat"), newUser(t, pool, "dan"))
+	amy, bob, cat, dan := newUser(t, pool, "amy"), newUser(t, pool, "bob"), newUser(t, pool, "cat"), newUser(t, pool, "dan")
+	connect(t, pool, amy, bob)
+	connect(t, pool, cat, dan)
+	late := start(t, s, amy, bob)
+	early := start(t, s, cat, dan)
 	overdue(t, pool, late.ID)
 	deadline := func() (d time.Time) {
 		if err := pool.QueryRow(ctx, "SELECT state_deadline FROM calls WHERE id=$1", early.ID).Scan(&d); err != nil {
@@ -214,5 +252,58 @@ func TestAfterARestartOverdueCallsEndAndOthersKeepTheirDeadline(t *testing.T) {
 	}
 	if !deadline().Equal(before) {
 		t.Fatal("a restart must not move a deadline")
+	}
+}
+
+func TestOnlyConnectedPeopleCanCallEachOther(t *testing.T) {
+	s, pool := setup(t)
+	ravi, meena := newUser(t, pool, "ravi"), newUser(t, pool, "meena")
+	if _, err := s.Start(context.Background(), meena, ravi, ring); !errors.Is(err, ErrNotConnected) {
+		t.Fatalf("want ErrNotConnected, got %v", err)
+	}
+	if n := countCalls(t, pool); n != 0 {
+		t.Fatalf("a refused call must leave nothing behind, found %d call rows", n)
+	}
+}
+
+func TestAStrangerCannotLearnThatSomeoneIsBusy(t *testing.T) {
+	s, pool := setup(t)
+	ravi, meena, john := newUser(t, pool, "ravi"), newUser(t, pool, "meena"), newUser(t, pool, "john")
+	connect(t, pool, meena, ravi)
+	start(t, s, meena, ravi)
+	before := countCalls(t, pool)
+	// Ravi is busy. A connected person is told so; a stranger must get the same answer as for anyone else.
+	if _, err := s.Start(context.Background(), john, ravi, ring); !errors.Is(err, ErrNotConnected) {
+		t.Fatalf("want ErrNotConnected, got %v", err)
+	}
+	if countCalls(t, pool) != before {
+		t.Fatal("a stranger's attempt created a call row")
+	}
+}
+
+func TestRemovingAConnectionBlocksCallsBothWaysAndAddingItAgainRestoresThem(t *testing.T) {
+	s, pool := setup(t)
+	ctx := context.Background()
+	ravi, meena := newUser(t, pool, "ravi"), newUser(t, pool, "meena")
+	connect(t, pool, meena, ravi)
+	first := start(t, s, meena, ravi)
+	if _, err := s.Accept(ctx, first.ID, ravi, time.Second); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, "UPDATE calls SET state='ended', end_reason='completed', ended_at=now() WHERE id=$1", first.ID); err != nil {
+		t.Fatal(err)
+	}
+
+	disconnect(t, pool, ravi, meena)
+	for _, pair := range [][2]string{{meena, ravi}, {ravi, meena}} {
+		if _, err := s.Start(ctx, pair[0], pair[1], ring); !errors.Is(err, ErrNotConnected) {
+			t.Fatalf("want ErrNotConnected, got %v", err)
+		}
+	}
+	if _, err := pool.Exec(ctx, "UPDATE connections SET removed_at = NULL"); err != nil {
+		t.Fatal(err)
+	}
+	if again := start(t, s, ravi, meena); again.State != StateRinging {
+		t.Fatalf("want ringing after reconnecting, got %+v", again)
 	}
 }

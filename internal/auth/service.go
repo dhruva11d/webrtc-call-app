@@ -250,9 +250,16 @@ func (s *Service) Authenticate(ctx context.Context, access string) (Identity, er
 	return Identity{UserID: userID, SessionID: family}, nil
 }
 
+// Logout ends this login and unregisters the user's phone for push. There is one device per user, and
+// if the token stayed, the next person to sign in on that phone would be rung for this user's calls.
 func (s *Service) Logout(ctx context.Context, id Identity) error {
-	_, err := s.pool.Exec(ctx, "UPDATE sessions SET revoked_at = now() WHERE family_id = $1 AND revoked_at IS NULL", id.SessionID)
-	return err
+	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, "UPDATE sessions SET revoked_at = now() WHERE family_id = $1 AND revoked_at IS NULL", id.SessionID); err != nil {
+			return err
+		}
+		_, err := tx.Exec(ctx, "DELETE FROM devices WHERE user_id = $1", id.UserID)
+		return err
+	})
 }
 
 // ChangePassword revokes every login of the user and returns a fresh one for this phone.

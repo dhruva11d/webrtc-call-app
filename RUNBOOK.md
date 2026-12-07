@@ -141,7 +141,20 @@ Invoke-RestMethod -Method Post -Uri http://127.0.0.1:8099/v1/register -Body '{"u
 ```
 The reply contains tokens: treat them like passwords. Running it again answers `username_taken`.
 
-Account tests: `go test -count=1 -v ./internal/auth/`. Guess speed on this PC: `go test -run XXX -bench . -cpu 1 ./internal/auth/`.
+Invites and connections use the same server. `POST /v1/invite` (with `Authorization: Bearer ACCESS_TOKEN` from a register or login reply) returns a code once; another signed-in person sends it to `POST /v1/invite/redeem` as `{"code":"..."}`; `GET /v1/connections` then lists each other. Calls between people who are not connected are refused by the call code (`ErrNotConnected`); that is tested, but no endpoint starts calls yet.
+
+**Someone forgot their password** (there is no email). With the database running, in a PowerShell window:
+```
+cd D:\webrtc-call-app
+powershell -ExecutionPolicy Bypass -File deploy\resetpw.ps1 -User ravi
+```
+It asks twice for the new password without showing it, sets it, clears any lock and ends all of that person's logins. Give them the temporary password through a private channel and ask them to change it with `POST /v1/me/password`. The interactive prompt itself has not been tried by the assistant, only the same script with the password supplied in `CALL_NEW_PASSWORD`.
+
+**Push registration:** `PUT /v1/devices/current` with `{"push_token":"...","app_version":"1.0.0"}` stores the one device the server will wake for calls (phase P5). Signing out removes it.
+
+**Deleting an account:** `DELETE /v1/me` with `{"password":"..."}` removes the user and everything they own for good. It is refused with `in_call` while they are in a call. The `deleted_at` column in `users` is not used: deletion is real removal.
+
+Account and invite tests: `go test -count=1 -v ./internal/auth/ ./internal/invites/ ./internal/calls/`. Guess speed on this PC: `go test -run XXX -bench . -cpu 1 ./internal/auth/`.
 
 ## 5. Run a call
 

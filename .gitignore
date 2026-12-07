@@ -11,3 +11,6 @@ CLAUDE.md
 .env
 *.exe
 node_modules/
+
+# Local MCP connection settings can hold a token
+.mcp.json

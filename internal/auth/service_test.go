@@ -13,6 +13,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"call-app/internal/db/dbtest"
+	"call-app/internal/httpapi"
 )
 
 const pw = "correct horse battery"
@@ -71,7 +72,7 @@ func TestNothingSecretIsStoredInTheClear(t *testing.T) {
 	session := register(t, s, "ravi")
 	var dump string
 	err := pool.QueryRow(context.Background(),
-		"SELECT (SELECT string_agg(u::text, ' ') FROM users u) || ' ' || (SELECT string_agg(s::text || convert_from(s.refresh_hash, 'LATIN1'), ' ') FROM sessions s)").Scan(&dump)
+		"SELECT (SELECT string_agg(u::text, ' ') FROM users u) || ' ' || (SELECT string_agg(s::text || encode(s.refresh_hash, 'escape'), ' ') FROM sessions s)").Scan(&dump)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -240,7 +241,7 @@ func TestOverHTTP(t *testing.T) {
 	want("taken", do("POST", "/v1/register", "", `{"username":"meena","display_name":"M","password":"correct horse battery"}`), 409)
 	want("bad login", do("POST", "/v1/session", "", `{"username":"meena","password":"nope nope nope"}`), 401)
 	want("not JSON", do("POST", "/v1/session", "", `hello`), 400)
-	want("too large", do("POST", "/v1/session", "", `{"username":"`+strings.Repeat("a", maxBody)+`"}`), 400)
+	want("too large", do("POST", "/v1/session", "", `{"username":"`+strings.Repeat("a", httpapi.MaxBody)+`"}`), 400)
 	want("no token", do("DELETE", "/v1/session", "", ""), 401)
 	want("token in the URL", do("DELETE", "/v1/session?access_token="+session.AccessToken, "", ""), 401)
 	want("logout", do("DELETE", "/v1/session", session.AccessToken, ""), 204)

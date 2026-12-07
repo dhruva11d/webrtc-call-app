@@ -11,6 +11,8 @@ import (
 
 	"call-app/internal/auth"
 	"call-app/internal/db"
+	"call-app/internal/devices"
+	"call-app/internal/invites"
 )
 
 func main() {
@@ -41,9 +43,14 @@ func main() {
 		log.Fatal(err)
 	}
 
+	mux := http.NewServeMux()
+	auth.Routes(mux, service)
+	invites.Routes(mux, invites.NewService(pool), service.Require)
+	devices.Routes(mux, devices.NewService(pool), service.Require)
+
 	server := &http.Server{
 		Addr:              *addr,
-		Handler:           auth.Handler(service),
+		Handler:           mux,
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       15 * time.Second,
 		WriteTimeout:      30 * time.Second,

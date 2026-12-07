@@ -9,7 +9,6 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
-	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
@@ -58,7 +57,7 @@ func TestDeletingAnAccountNeedsThePasswordAndRemovesEverythingTheyOwn(t *testing
 	// One call each way, both finished: history that belongs to both people.
 	store := calls.NewStore(pool)
 	for _, pair := range [][2]string{{rid, meena.User.ID}, {meena.User.ID, rid}} {
-		c, err := store.Start(ctx, pair[0], pair[1], time.Minute)
+		c, err := store.Start(ctx, "", pair[0], pair[1])
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -123,7 +122,7 @@ func TestAnAccountInACallCannotBeDeletedUntilTheCallEnds(t *testing.T) {
 	ctx := context.Background()
 	ravi, meena := register(t, s, "ravi"), register(t, s, "meena")
 	connectUsers(t, pool, ravi.User.ID, meena.User.ID)
-	c, err := calls.NewStore(pool).Start(ctx, meena.User.ID, ravi.User.ID, time.Minute)
+	c, err := calls.NewStore(pool).Start(ctx, "", meena.User.ID, ravi.User.ID)
 	if err != nil {
 		t.Fatal(err)
 	}

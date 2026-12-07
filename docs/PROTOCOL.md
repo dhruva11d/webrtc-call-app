@@ -105,4 +105,4 @@ Step 4 makes logout, password change and theft response immediate. `sid` names t
 
 **Refresh token:** not a JWT. A random value of at least 256 bits, stored only as a hash, replaced on every use; reusing an old one revokes the whole family.
 
-Idempotency (rule 2) needs a small table of processed request ids per user, kept 24 hours; it arrives as migration `0002` in phase P2.
+Idempotency (rule 2): `call.start` is the only request that creates something, so it is the only one that keeps its id (table `start_requests`, migration `0002`, kept 24 hours, the key is user plus request id). A repeat returns the same call in whatever state it has reached, even `ended`. Accept, decline, cancel, end and media reports need no table: applying one twice changes nothing, and each answers with the state the call really is in.

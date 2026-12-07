@@ -1,14 +1,15 @@
-// Package calls owns the call state machine. Postgres holds the truth: every transition is one
-// statement or transaction that changes a call only if it is still in the expected state.
+// Package calls owns the call state machine. Postgres holds the truth: a request is applied inside one
+// transaction that locks the call, settles any deadline that has already passed, and only then looks
+// at what was asked. The phones only ever ask.
 //
-// Only start, accept and ring expiry exist so far. Not here yet: push, decline, cancel, end and the
-// later states (P2).
+// Not here yet: push, the WebSocket messages around these calls (hub) and the media binding (P3).
 package calls
 
 import (
 	"context"
 	"errors"
 	"fmt"
+	"regexp"
 	"strings"
 	"time"
 
@@ -18,12 +19,23 @@ import (
 )
 
 const (
-	StateRinging    = "ringing"
-	StateConnecting = "connecting"
-	StateEnded      = "ended"
+	StateRinging      = "ringing"
+	StateConnecting   = "connecting"
+	StateActive       = "active"
+	StateReconnecting = "reconnecting"
+	StateEnded        = "ended"
 
-	ReasonBusy   = "busy"
-	ReasonMissed = "missed"
+	ReasonBusy      = "busy"
+	ReasonMissed    = "missed"
+	ReasonDeclined  = "declined"
+	ReasonCancelled = "cancelled"
+	ReasonCompleted = "completed"
+	ReasonFailed    = "failed"
+	ReasonDropped   = "dropped"
+
+	MediaConnecting = "connecting"
+	MediaConnected  = "connected"
+	MediaLost       = "lost"
 )
 
 var (
@@ -33,26 +45,56 @@ var (
 	// ErrNotConnected is also what a stranger gets for someone who does not exist or is busy, so a
 	// call attempt can never be used to learn anything about a person.
 	ErrNotConnected = errors.New("you are not connected to that person")
+	ErrInvalid      = errors.New("invalid request")
 )
 
+// Timers are how long each waiting state lasts. They are stored as absolute deadlines in the call row.
+type Timers struct{ Ring, Connect, Reconnect time.Duration }
+
+var DefaultTimers = Timers{Ring: 45 * time.Second, Connect: 20 * time.Second, Reconnect: 30 * time.Second}
+
+// Call is what every request answers with: the state the call really is in.
 type Call struct {
-	ID        string
-	State     string
-	EndReason string
+	ID                 string
+	State              string
+	EndReason          string
+	CallerID, CalleeID string
 }
 
-type Store struct{ pool *pgxpool.Pool }
+// View is a call as one of its two people sees it.
+type View struct {
+	Call
+	Role     string
+	PeerID   string
+	PeerName string
+	Deadline *time.Time
+}
 
-func NewStore(pool *pgxpool.Pool) *Store { return &Store{pool: pool} }
+type Store struct {
+	pool   *pgxpool.Pool
+	Timers Timers
+}
 
-// Start rings the callee. A busy callee gives a call that is already ended with reason busy.
-func (s *Store) Start(ctx context.Context, callerID, calleeID string, ringFor time.Duration) (Call, error) {
+func NewStore(pool *pgxpool.Pool) *Store { return &Store{pool: pool, Timers: DefaultTimers} }
+
+var uuidPattern = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
+
+type querier interface {
+	QueryRow(context.Context, string, ...any) pgx.Row
+}
+
+// Start rings the callee. A busy callee gives a call that is already ended with reason busy. Sending the
+// same requestID again returns the same call, whatever state it has reached by then.
+func (s *Store) Start(ctx context.Context, requestID, callerID, calleeID string) (Call, error) {
 	callerID, calleeID = strings.ToLower(callerID), strings.ToLower(calleeID)
 	if callerID == calleeID {
 		return Call{}, ErrSelfCall
 	}
+	if len(requestID) > 64 {
+		return Call{}, ErrInvalid
+	}
 	for range 3 {
-		call, err := s.insert(ctx, callerID, calleeID, StateRinging, "", ringFor)
+		call, _, err := s.insert(ctx, requestID, callerID, calleeID, StateRinging, "")
 		if !isOpenCallConflict(err) {
 			return call, err
 		}
@@ -70,16 +112,34 @@ func (s *Store) Start(ctx context.Context, callerID, calleeID string, ringFor ti
 			return Call{}, err
 		}
 		if busy {
-			return s.insert(ctx, callerID, calleeID, StateEnded, ReasonBusy, 0)
+			call, _, err := s.insert(ctx, requestID, callerID, calleeID, StateEnded, ReasonBusy)
+			return call, err
 		}
 		// The call that was in the way ended in the meantime: try again.
 	}
 	return Call{}, fmt.Errorf("could not start the call: the users kept changing state")
 }
 
-func (s *Store) insert(ctx context.Context, callerID, calleeID, state, reason string, ringFor time.Duration) (Call, error) {
-	call := Call{State: state, EndReason: reason}
-	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+func (s *Store) insert(ctx context.Context, requestID, callerID, calleeID, state, reason string) (call Call, existing bool, err error) {
+	call = Call{State: state, EndReason: reason, CallerID: callerID, CalleeID: calleeID}
+	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		if requestID != "" {
+			// Copies of one request queue up here, so the second sees the first one's call instead of
+			// failing as "already in a call".
+			if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", callerID+":"+requestID); err != nil {
+				return err
+			}
+			var id string
+			err := tx.QueryRow(ctx, "SELECT call_id FROM start_requests WHERE user_id = $1 AND request_id = $2", callerID, requestID).Scan(&id)
+			if err == nil {
+				existing = true
+				call, err = loadCall(ctx, tx, id)
+				return err
+			}
+			if !errors.Is(err, pgx.ErrNoRows) {
+				return err
+			}
+		}
 		// The share lock holds off a removal until this call is saved, so a connection cannot be removed
 		// half way through starting a call that was allowed a moment earlier.
 		var connected bool
@@ -97,7 +157,7 @@ func (s *Store) insert(ctx context.Context, callerID, calleeID, state, reason st
 			VALUES ($1, $2, nullif($3, ''),
 			        CASE WHEN $2 = 'ended' THEN now() END,
 			        CASE WHEN $2 = 'ringing' THEN now() + $4 * interval '1 microsecond' END)
-			RETURNING id`, callerID, state, reason, ringFor.Microseconds()).Scan(&call.ID)
+			RETURNING id`, callerID, state, reason, s.Timers.Ring.Microseconds()).Scan(&call.ID)
 		if err != nil {
 			return err
 		}
@@ -115,13 +175,18 @@ func (s *Store) insert(ctx context.Context, callerID, calleeID, state, reason st
 		if reason != "" {
 			kind = reason
 		}
-		_, err = tx.Exec(ctx, "INSERT INTO call_events (call_id, kind, actor_id) VALUES ($1, $2, $3)", call.ID, kind, callerID)
+		if _, err = tx.Exec(ctx, "INSERT INTO call_events (call_id, kind, actor_id) VALUES ($1, $2, $3)", call.ID, kind, callerID); err != nil {
+			return err
+		}
+		if requestID != "" {
+			_, err = tx.Exec(ctx, "INSERT INTO start_requests (user_id, request_id, call_id) VALUES ($1, $2, $3)", callerID, requestID, call.ID)
+		}
 		return err
 	})
 	if err != nil {
-		return Call{}, err
+		return Call{}, false, err
 	}
-	return call, nil
+	return call, existing, nil
 }
 
 func isOpenCallConflict(err error) bool {
@@ -135,50 +200,252 @@ func (s *Store) hasOpenCall(ctx context.Context, userID string) (bool, error) {
 	return open, err
 }
 
-// Accept moves a ringing call to connecting if the callee asks before the deadline. It returns the
-// state the call is really in, which is what the phone must show, so a retry is harmless.
-func (s *Store) Accept(ctx context.Context, callID, userID string, connectFor time.Duration) (Call, error) {
-	_, err := s.pool.Exec(ctx, `
-		WITH moved AS (
-			UPDATE calls c
-			SET state = 'connecting', answered_at = now(), state_deadline = now() + $3 * interval '1 microsecond'
-			WHERE c.id = $1
-			  AND c.state = 'ringing'
-			  AND c.state_deadline > now()
-			  AND EXISTS (SELECT 1 FROM call_participants p WHERE p.call_id = c.id AND p.user_id = $2 AND p.role = 'callee')
-			RETURNING c.id)
-		INSERT INTO call_events (call_id, kind, actor_id) SELECT id, 'accepted', $2 FROM moved`,
-		callID, userID, connectFor.Microseconds())
-	if err != nil {
-		return Call{}, err
-	}
-	// A late accept must not depend on the sweeper having run.
-	if _, err := s.expire(ctx, callID); err != nil {
-		return Call{}, err
-	}
-	call := Call{ID: callID}
-	err = s.pool.QueryRow(ctx, `
-		SELECT c.state, coalesce(c.end_reason, '') FROM calls c
-		JOIN call_participants p ON p.call_id = c.id AND p.user_id = $2 AND p.role = 'callee'
-		WHERE c.id = $1`, callID, userID).Scan(&call.State, &call.EndReason)
+func loadCall(ctx context.Context, q querier, callID string) (Call, error) {
+	c := Call{ID: callID}
+	err := q.QueryRow(ctx, `
+		SELECT c.state, coalesce(c.end_reason, ''), caller.user_id, callee.user_id
+		FROM calls c
+		JOIN call_participants caller ON caller.call_id = c.id AND caller.role = 'caller'
+		JOIN call_participants callee ON callee.call_id = c.id AND callee.role = 'callee'
+		WHERE c.id = $1`, callID).Scan(&c.State, &c.EndReason, &c.CallerID, &c.CalleeID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Call{}, ErrNotFound
 	}
-	return call, err
+	return c, err
 }
 
-// ExpireRinging ends every ringing call whose deadline has passed. It is safe to run at any time and
-// from several processes, and it is what a restarted server runs first.
-func (s *Store) ExpireRinging(ctx context.Context) (int64, error) {
-	return s.expire(ctx, "")
+// seat is what a request is told about the call it touches, after any passed deadline was settled.
+type seat struct{ state, role string }
+
+// transition is the one place a request meets a call. It locks the call, ends it if a deadline has
+// already passed (so a late request never depends on the sweeper having run), lets apply change it, and
+// returns the call as it then is. A person who is not in the call gets ErrNotFound.
+func (s *Store) transition(ctx context.Context, callID, userID string, apply func(tx pgx.Tx, me seat) error) (Call, error) {
+	callID = strings.ToLower(callID)
+	if !uuidPattern.MatchString(callID) {
+		return Call{}, ErrNotFound
+	}
+	var out Call
+	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		var me seat
+		var overdue bool
+		err := tx.QueryRow(ctx, `
+			SELECT c.state, p.role, coalesce(c.state_deadline <= now(), false)
+			FROM calls c JOIN call_participants p ON p.call_id = c.id AND p.user_id = $2
+			WHERE c.id = $1 FOR UPDATE OF c`, callID, userID).Scan(&me.state, &me.role, &overdue)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ErrNotFound
+		}
+		if err != nil {
+			return err
+		}
+		if reason := expiryReason[me.state]; overdue && reason != "" {
+			if err := endCall(ctx, tx, callID, reason, ""); err != nil {
+				return err
+			}
+			me.state = StateEnded
+		}
+		if err := apply(tx, me); err != nil {
+			return err
+		}
+		out, err = loadCall(ctx, tx, callID)
+		return err
+	})
+	return out, err
 }
 
-func (s *Store) expire(ctx context.Context, callID string) (int64, error) {
-	tag, err := s.pool.Exec(ctx, `
+// Why a call ends when its deadline passes while it is in each waiting state.
+var expiryReason = map[string]string{StateRinging: ReasonMissed, StateConnecting: ReasonFailed, StateReconnecting: ReasonDropped}
+
+func endCall(ctx context.Context, tx pgx.Tx, callID, reason, actor string) error {
+	if _, err := tx.Exec(ctx, "UPDATE calls SET state = 'ended', end_reason = $2, ended_at = now(), state_deadline = NULL WHERE id = $1 AND state <> 'ended'", callID, reason); err != nil {
+		return err
+	}
+	return addEvent(ctx, tx, callID, reason, actor)
+}
+
+func addEvent(ctx context.Context, tx pgx.Tx, callID, kind, actor string) error {
+	var actorID any
+	if actor != "" {
+		actorID = actor
+	}
+	_, err := tx.Exec(ctx, "INSERT INTO call_events (call_id, kind, actor_id) VALUES ($1, $2, $3)", callID, kind, actorID)
+	return err
+}
+
+// Accept moves a ringing call to connecting. Only the callee can, and only before the deadline.
+func (s *Store) Accept(ctx context.Context, callID, userID string) (Call, error) {
+	return s.transition(ctx, callID, userID, func(tx pgx.Tx, me seat) error {
+		if me.state != StateRinging || me.role != "callee" {
+			return nil
+		}
+		if _, err := tx.Exec(ctx, "UPDATE calls SET state = 'connecting', answered_at = now(), state_deadline = now() + $2 * interval '1 microsecond' WHERE id = $1",
+			strings.ToLower(callID), s.Timers.Connect.Microseconds()); err != nil {
+			return err
+		}
+		return addEvent(ctx, tx, strings.ToLower(callID), "accepted", userID)
+	})
+}
+
+// Decline ends a ringing call for the callee.
+func (s *Store) Decline(ctx context.Context, callID, userID string) (Call, error) {
+	return s.transition(ctx, callID, userID, func(tx pgx.Tx, me seat) error {
+		if me.state != StateRinging || me.role != "callee" {
+			return nil
+		}
+		return endCall(ctx, tx, strings.ToLower(callID), ReasonDeclined, userID)
+	})
+}
+
+// Cancel ends a ringing call for the caller.
+func (s *Store) Cancel(ctx context.Context, callID, userID string) (Call, error) {
+	return s.transition(ctx, callID, userID, func(tx pgx.Tx, me seat) error {
+		if me.state != StateRinging || me.role != "caller" {
+			return nil
+		}
+		return endCall(ctx, tx, strings.ToLower(callID), ReasonCancelled, userID)
+	})
+}
+
+// End hangs up after the call was answered. Before the media was up it counts as cancelled, after as
+// completed. Either person can.
+func (s *Store) End(ctx context.Context, callID, userID string) (Call, error) {
+	return s.transition(ctx, callID, userID, func(tx pgx.Tx, me seat) error {
+		reason := map[string]string{StateConnecting: ReasonCancelled, StateActive: ReasonCompleted, StateReconnecting: ReasonCompleted}[me.state]
+		if reason == "" {
+			return nil
+		}
+		return endCall(ctx, tx, strings.ToLower(callID), reason, userID)
+	})
+}
+
+// MediaState records what this person's media connection is doing and moves the call along: both up
+// makes it active, one lost makes it reconnecting, both up again makes it active again.
+func (s *Store) MediaState(ctx context.Context, callID, userID, state string) (Call, error) {
+	if state != MediaConnecting && state != MediaConnected && state != MediaLost {
+		return Call{}, ErrInvalid
+	}
+	return s.transition(ctx, callID, userID, func(tx pgx.Tx, me seat) error {
+		if me.state != StateConnecting && me.state != StateActive && me.state != StateReconnecting {
+			return nil
+		}
+		id := strings.ToLower(callID)
+		if _, err := tx.Exec(ctx, `
+			UPDATE call_participants
+			SET media_state = $3, joined_at = CASE WHEN $3 = 'connected' THEN coalesce(joined_at, now()) ELSE joined_at END
+			WHERE call_id = $1 AND user_id = $2`, id, userID, state); err != nil {
+			return err
+		}
+		var connected, lost int
+		if err := tx.QueryRow(ctx, `
+			SELECT count(*) FILTER (WHERE media_state = 'connected'), count(*) FILTER (WHERE media_state = 'lost')
+			FROM call_participants WHERE call_id = $1`, id).Scan(&connected, &lost); err != nil {
+			return err
+		}
+		switch {
+		case me.state == StateConnecting && connected == 2:
+			return s.setState(ctx, tx, id, StateActive, "active", userID, 0)
+		case me.state == StateActive && lost > 0:
+			return s.setState(ctx, tx, id, StateReconnecting, "reconnecting", userID, s.Timers.Reconnect)
+		case me.state == StateReconnecting && connected == 2:
+			return s.setState(ctx, tx, id, StateActive, "restored", userID, 0)
+		}
+		return nil
+	})
+}
+
+// setState moves a call to a state, with a deadline for the waiting ones and none for active.
+func (s *Store) setState(ctx context.Context, tx pgx.Tx, callID, state, event, actor string, deadline time.Duration) error {
+	if _, err := tx.Exec(ctx, `
+		UPDATE calls SET state = $2, state_deadline = CASE WHEN $3 > 0 THEN now() + $3 * interval '1 microsecond' END
+		WHERE id = $1`, callID, state, deadline.Microseconds()); err != nil {
+		return err
+	}
+	return addEvent(ctx, tx, callID, event, actor)
+}
+
+// ExpireDue ends every call whose deadline has passed and returns them, so the people in them can be told.
+// It is safe to run at any time and from several processes, and a restarted server runs it first.
+func (s *Store) ExpireDue(ctx context.Context) ([]Call, error) {
+	rows, err := s.pool.Query(ctx, `
 		WITH moved AS (
-			UPDATE calls SET state = 'ended', end_reason = 'missed', ended_at = now()
-			WHERE state = 'ringing' AND state_deadline <= now() AND ($1 = '' OR id::text = $1)
-			RETURNING id)
-		INSERT INTO call_events (call_id, kind) SELECT id, 'missed' FROM moved`, strings.ToLower(callID))
+			UPDATE calls SET state = 'ended', ended_at = now(), state_deadline = NULL,
+			                 end_reason = CASE state WHEN 'ringing' THEN 'missed' WHEN 'connecting' THEN 'failed' ELSE 'dropped' END
+			WHERE state IN ('ringing', 'connecting', 'reconnecting') AND state_deadline <= now()
+			RETURNING id, end_reason),
+		events AS (INSERT INTO call_events (call_id, kind) SELECT id, end_reason FROM moved)
+		SELECT m.id, m.end_reason, caller.user_id, callee.user_id
+		FROM moved m
+		JOIN call_participants caller ON caller.call_id = m.id AND caller.role = 'caller'
+		JOIN call_participants callee ON callee.call_id = m.id AND callee.role = 'callee'`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var ended []Call
+	for rows.Next() {
+		c := Call{State: StateEnded}
+		if err := rows.Scan(&c.ID, &c.EndReason, &c.CallerID, &c.CalleeID); err != nil {
+			return nil, err
+		}
+		ended = append(ended, c)
+	}
+	return ended, rows.Err()
+}
+
+// PurgeRequests forgets request ids older than a day: nobody retries that late.
+func (s *Store) PurgeRequests(ctx context.Context) (int64, error) {
+	tag, err := s.pool.Exec(ctx, "DELETE FROM start_requests WHERE created_at < now() - interval '24 hours'")
 	return tag.RowsAffected(), err
+}
+
+const viewSQL = `
+	SELECT c.id, c.state, coalesce(c.end_reason, ''), c.state_deadline, me.role, peer.user_id, u.display_name
+	FROM calls c
+	JOIN call_participants me ON me.call_id = c.id AND me.user_id = $1
+	JOIN call_participants peer ON peer.call_id = c.id AND peer.user_id <> $1
+	JOIN users u ON u.id = peer.user_id`
+
+func scanView(row pgx.Row, userID string) (View, error) {
+	var v View
+	if err := row.Scan(&v.ID, &v.State, &v.EndReason, &v.Deadline, &v.Role, &v.PeerID, &v.PeerName); err != nil {
+		return View{}, err
+	}
+	v.CallerID, v.CalleeID = userID, v.PeerID
+	if v.Role == "callee" {
+		v.CallerID, v.CalleeID = v.PeerID, userID
+	}
+	return v, nil
+}
+
+// Get returns one call as its participant sees it, after settling a deadline that has passed.
+func (s *Store) Get(ctx context.Context, callID, userID string) (View, error) {
+	if _, err := s.transition(ctx, callID, userID, func(pgx.Tx, seat) error { return nil }); err != nil {
+		return View{}, err
+	}
+	v, err := scanView(s.pool.QueryRow(ctx, viewSQL+" WHERE c.id = $2", userID, strings.ToLower(callID)), userID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return View{}, ErrNotFound
+	}
+	return v, err
+}
+
+// Open returns the call the user is in right now, or nil. It is what a phone is told when it reconnects.
+func (s *Store) Open(ctx context.Context, userID string) (*View, error) {
+	var callID string
+	err := s.pool.QueryRow(ctx, "SELECT call_id FROM call_participants WHERE user_id = $1 AND left_at IS NULL", userID).Scan(&callID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	v, err := s.Get(ctx, callID, userID)
+	if errors.Is(err, ErrNotFound) || (err == nil && v.State == StateEnded) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &v, nil
 }

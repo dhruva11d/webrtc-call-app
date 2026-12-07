@@ -2,6 +2,7 @@ package db_test
 
 import (
 	"context"
+	"io/fs"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -91,8 +92,12 @@ func TestServersStartingTogetherApplyEachMigrationOnce(t *testing.T) {
 		}
 		total += r.n
 	}
-	if total != 1 {
-		t.Fatalf("want the one migration applied once, got %d", total)
+	files, err := fs.Glob(db.Migrations(), "*.sql")
+	if err != nil || len(files) == 0 {
+		t.Fatalf("no migration files found: %v", err)
+	}
+	if total != len(files) {
+		t.Fatalf("want each of the %d migrations applied exactly once, got %d applications", len(files), total)
 	}
 }
 

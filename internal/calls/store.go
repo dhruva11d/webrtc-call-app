@@ -59,6 +59,11 @@ type Call struct {
 	State              string
 	EndReason          string
 	CallerID, CalleeID string
+	// MediaRoom is the SFU room of this call: one per call, never reused.
+	MediaRoom string
+	// Changed is true when this request moved the call to a new state (a deadline that had passed
+	// counts). A repeat or a refused request leaves it false, so the other person is told only once.
+	Changed bool
 }
 
 // View is a call as one of its two people sees it.
@@ -68,6 +73,7 @@ type View struct {
 	PeerID   string
 	PeerName string
 	Deadline *time.Time
+	Created  time.Time
 }
 
 type Store struct {
@@ -89,6 +95,10 @@ func (s *Store) Start(ctx context.Context, requestID, callerID, calleeID string)
 	callerID, calleeID = strings.ToLower(callerID), strings.ToLower(calleeID)
 	if callerID == calleeID {
 		return Call{}, ErrSelfCall
+	}
+	if !uuidPattern.MatchString(calleeID) {
+		// Same answer as for a stranger, so a made-up id learns nothing.
+		return Call{}, ErrNotConnected
 	}
 	if len(requestID) > 64 {
 		return Call{}, ErrInvalid
@@ -203,11 +213,11 @@ func (s *Store) hasOpenCall(ctx context.Context, userID string) (bool, error) {
 func loadCall(ctx context.Context, q querier, callID string) (Call, error) {
 	c := Call{ID: callID}
 	err := q.QueryRow(ctx, `
-		SELECT c.state, coalesce(c.end_reason, ''), caller.user_id, callee.user_id
+		SELECT c.state, coalesce(c.end_reason, ''), caller.user_id, callee.user_id, c.media_room
 		FROM calls c
 		JOIN call_participants caller ON caller.call_id = c.id AND caller.role = 'caller'
 		JOIN call_participants callee ON callee.call_id = c.id AND callee.role = 'callee'
-		WHERE c.id = $1`, callID).Scan(&c.State, &c.EndReason, &c.CallerID, &c.CalleeID)
+		WHERE c.id = $1`, callID).Scan(&c.State, &c.EndReason, &c.CallerID, &c.CalleeID, &c.MediaRoom)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Call{}, ErrNotFound
 	}
@@ -229,10 +239,12 @@ func (s *Store) transition(ctx context.Context, callID, userID string, apply fun
 	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		var me seat
 		var overdue bool
+		var found string
 		err := tx.QueryRow(ctx, `
 			SELECT c.state, p.role, coalesce(c.state_deadline <= now(), false)
 			FROM calls c JOIN call_participants p ON p.call_id = c.id AND p.user_id = $2
 			WHERE c.id = $1 FOR UPDATE OF c`, callID, userID).Scan(&me.state, &me.role, &overdue)
+		found = me.state
 		if errors.Is(err, pgx.ErrNoRows) {
 			return ErrNotFound
 		}
@@ -249,6 +261,7 @@ func (s *Store) transition(ctx context.Context, callID, userID string, apply fun
 			return err
 		}
 		out, err = loadCall(ctx, tx, callID)
+		out.Changed = out.State != found
 		return err
 	})
 	return out, err
@@ -372,9 +385,9 @@ func (s *Store) ExpireDue(ctx context.Context) ([]Call, error) {
 			UPDATE calls SET state = 'ended', ended_at = now(), state_deadline = NULL,
 			                 end_reason = CASE state WHEN 'ringing' THEN 'missed' WHEN 'connecting' THEN 'failed' ELSE 'dropped' END
 			WHERE state IN ('ringing', 'connecting', 'reconnecting') AND state_deadline <= now()
-			RETURNING id, end_reason),
+			RETURNING id, end_reason, media_room),
 		events AS (INSERT INTO call_events (call_id, kind) SELECT id, end_reason FROM moved)
-		SELECT m.id, m.end_reason, caller.user_id, callee.user_id
+		SELECT m.id, m.end_reason, caller.user_id, callee.user_id, m.media_room
 		FROM moved m
 		JOIN call_participants caller ON caller.call_id = m.id AND caller.role = 'caller'
 		JOIN call_participants callee ON callee.call_id = m.id AND callee.role = 'callee'`)
@@ -385,12 +398,34 @@ func (s *Store) ExpireDue(ctx context.Context) ([]Call, error) {
 	var ended []Call
 	for rows.Next() {
 		c := Call{State: StateEnded}
-		if err := rows.Scan(&c.ID, &c.EndReason, &c.CallerID, &c.CalleeID); err != nil {
+		if err := rows.Scan(&c.ID, &c.EndReason, &c.CallerID, &c.CalleeID, &c.MediaRoom); err != nil {
 			return nil, err
 		}
 		ended = append(ended, c)
 	}
 	return ended, rows.Err()
+}
+
+// MediaByRoom records that the media of one person in a call room started (up) or stopped, as the SFU
+// saw it. A room that belongs to no running call, such as a lab room or a call that has ended, gives
+// ErrNotFound.
+func (s *Store) MediaByRoom(ctx context.Context, room, name string, up bool) (Call, error) {
+	var callID, userID string
+	err := s.pool.QueryRow(ctx, `
+		SELECT c.id, p.user_id FROM calls c JOIN call_participants p ON p.call_id = c.id
+		WHERE c.media_room = $1 AND replace(p.user_id::text, '-', '') = $2 AND c.state <> 'ended'`,
+		room, strings.ToLower(name)).Scan(&callID, &userID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Call{}, ErrNotFound
+	}
+	if err != nil {
+		return Call{}, err
+	}
+	state := MediaLost
+	if up {
+		state = MediaConnected
+	}
+	return s.MediaState(ctx, callID, userID, state)
 }
 
 // PurgeRequests forgets request ids older than a day: nobody retries that late.
@@ -400,7 +435,7 @@ func (s *Store) PurgeRequests(ctx context.Context) (int64, error) {
 }
 
 const viewSQL = `
-	SELECT c.id, c.state, coalesce(c.end_reason, ''), c.state_deadline, me.role, peer.user_id, u.display_name
+	SELECT c.id, c.state, coalesce(c.end_reason, ''), c.state_deadline, me.role, peer.user_id, u.display_name, c.created_at, c.media_room
 	FROM calls c
 	JOIN call_participants me ON me.call_id = c.id AND me.user_id = $1
 	JOIN call_participants peer ON peer.call_id = c.id AND peer.user_id <> $1
@@ -408,7 +443,7 @@ const viewSQL = `
 
 func scanView(row pgx.Row, userID string) (View, error) {
 	var v View
-	if err := row.Scan(&v.ID, &v.State, &v.EndReason, &v.Deadline, &v.Role, &v.PeerID, &v.PeerName); err != nil {
+	if err := row.Scan(&v.ID, &v.State, &v.EndReason, &v.Deadline, &v.Role, &v.PeerID, &v.PeerName, &v.Created, &v.MediaRoom); err != nil {
 		return View{}, err
 	}
 	v.CallerID, v.CalleeID = userID, v.PeerID

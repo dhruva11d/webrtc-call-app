@@ -88,10 +88,21 @@ func (a *Auth) verifyOne(token, role, room, user string) error {
 	return nil
 }
 
+// requestToken reads the token from the Authorization header, which the call flow uses so that no token
+// is ever in a URL or a log. The lab pages still send ?token=, so that is the fallback when there is no
+// header at all. A header that is present but wrong is not rescued by the query.
+func requestToken(r *http.Request) string {
+	if h := r.Header.Get("Authorization"); h != "" {
+		return strings.TrimPrefix(h, "Bearer ")
+	}
+	return r.URL.Query().Get("token")
+}
+
 // Check writes 401 and returns false when the request's token does not fit.
 func (a *Auth) Check(w http.ResponseWriter, r *http.Request, role, room, user string) bool {
-	if err := a.Verify(r.URL.Query().Get("token"), role, room, user); err != nil {
-		log.Printf("auth denied: %s", a.denyReason(r.URL.Query().Get("token"), role, room, user))
+	token := requestToken(r)
+	if err := a.Verify(token, role, room, user); err != nil {
+		log.Printf("auth denied: %s", a.denyReason(token, role, room, user))
 		http.Error(w, err.Error(), http.StatusUnauthorized)
 		return false
 	}

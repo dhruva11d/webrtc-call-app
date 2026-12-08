@@ -68,20 +68,34 @@ func (s *selector) currentLayer() string {
 	return s.current
 }
 
-func (s *selector) handle(rid string, pkt *rtp.Packet) {
+func (s *selector) handle(rid string, pkt *rtp.Packet) { s.forward(rid, pkt, "") }
+
+// forward is handle with a stand-in: the layer to use while the publisher is not sending the target.
+func (s *selector) forward(rid string, pkt *rtp.Packet, standIn string) {
+	// The request is made outside the selector's lock: it takes the registry's lock, and the registry takes
+	// this one when a publisher reconnects.
+	if s.pass(rid, pkt, standIn) && s.askKeyframe != nil {
+		s.askKeyframe(rid)
+	}
+}
+
+// pass writes pkt if it belongs to this viewer and reports whether a keyframe must be requested.
+func (s *selector) pass(rid string, pkt *rtp.Packet, standIn string) (needKeyframe bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	now := time.Now()
 
-	if rid == s.target && rid != s.current {
+	want := s.target
+	if standIn != "" {
+		want = standIn
+	}
+	if rid == want && rid != s.current {
 		if !s.keyframe(pkt.Payload) {
 			if now.Sub(s.lastAsk) > 500*time.Millisecond {
 				s.lastAsk = now
-				if s.askKeyframe != nil {
-					s.askKeyframe(rid)
-				}
+				return true
 			}
-			return
+			return false
 		}
 		from := s.current
 		s.current = rid
@@ -91,10 +105,11 @@ func (s *selector) handle(rid string, pkt *rtp.Packet) {
 		}
 	}
 	if rid != s.current {
-		return
+		return false
 	}
 	out := pkt.Clone()
 	s.rw.Rewrite(out, now)
 	s.fwdBytes += uint64(len(out.Payload) + 12)
 	s.write(out)
+	return false
 }

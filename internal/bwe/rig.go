@@ -3,6 +3,7 @@ package bwe
 import (
 	"errors"
 	"fmt"
+	"log"
 	"net"
 	"strconv"
 	"time"
@@ -32,6 +33,20 @@ type Rig struct {
 // PortMin and PortMax limit the UDP ports viewers use, so a firewall can allow exactly that range.
 // Zero means any free port.
 var PortMin, PortMax int
+
+// SetViewerPorts restricts viewer UDP ports to a range written like "50001-50100"; empty means any port.
+func SetViewerPorts(spec string) error {
+	if spec == "" {
+		return nil
+	}
+	var lo, hi int
+	if _, err := fmt.Sscanf(spec, "%d-%d", &lo, &hi); err != nil || lo < 1 || hi < lo || hi > 65535 {
+		return fmt.Errorf("-viewer-udp-ports %q must look like 50001-50100", spec)
+	}
+	PortMin, PortMax = lo, hi
+	log.Printf("media: viewers use udp ports %d-%d (up to %d viewers at once)", lo, hi, hi-lo+1)
+	return nil
+}
 
 // PublicIP, when set, is the address advertised to viewers behind NAT (a cloud VM).
 var PublicIP string

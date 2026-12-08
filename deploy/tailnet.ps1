@@ -47,7 +47,8 @@ $rules = @(
   @{ Name = "webrtc-lab sfu tailscale UDP 50000-50100"; Proto = "UDP"; Port = "50000-50100" }
 )
 foreach ($r in $rules) {
-  if (-not (Get-NetFirewallRule -DisplayName $r.Name -ErrorAction SilentlyContinue)) {
+  netsh advfirewall firewall show rule name="$($r.Name)" | Out-Null
+  if ($LASTEXITCODE -ne 0) {
     try {
       New-NetFirewallRule -DisplayName $r.Name -Direction Inbound -Action Allow -Protocol $r.Proto `
         -LocalPort $r.Port -RemoteAddress "100.64.0.0/10" -Profile Any -ErrorAction Stop | Out-Null

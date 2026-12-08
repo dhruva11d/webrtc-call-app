@@ -30,7 +30,12 @@ func PublishHandler(api *webrtc.API, auth *roomauth.Auth) http.HandlerFunc {
 		if !auth.Check(w, r, roomauth.RolePublish, room, user) {
 			return
 		}
-		sim := rooms.get(room, user)
+		sim, allowed := rooms.claim(room, user)
+		if !allowed {
+			log.Printf("simulcast publisher refused: room %s is full", room)
+			http.Error(w, "room is full", http.StatusConflict)
+			return
+		}
 		offer, ok := sdp.DecodeOffer(w, r)
 		if !ok {
 			return
@@ -45,11 +50,14 @@ func PublishHandler(api *webrtc.API, auth *roomauth.Auth) http.HandlerFunc {
 			log.Printf("simulcast publisher %s/%s connection: %s", room, user, s)
 			if s == webrtc.PeerConnectionStateFailed || s == webrtc.PeerConnectionStateClosed {
 				sim.dropPublisher(pc)
+				if sim.publisherGone(pc) {
+					rooms.emit(room, user, false)
+				}
 				pc.Close()
 			}
 		})
 
-		sim.newPublisher()
+		sim.startPublisher(pc)
 
 		pc.OnTrack(func(remote *webrtc.TrackRemote, _ *webrtc.RTPReceiver) {
 			if remote.Kind() == webrtc.RTPCodecTypeAudio {
@@ -63,6 +71,7 @@ func PublishHandler(api *webrtc.API, auth *roomauth.Auth) http.HandlerFunc {
 					if err != nil {
 						return
 					}
+					sim.touch()
 					sim.dispatchAudio(pkt)
 				}
 			}
@@ -100,6 +109,7 @@ func PublishHandler(api *webrtc.API, auth *roomauth.Auth) http.HandlerFunc {
 					log.Printf("layer %q ended: %v", rid, err)
 					return
 				}
+				sim.touch()
 				if !tr.accept(pkt.SequenceNumber) {
 					continue
 				}

@@ -6,6 +6,7 @@ import (
 	"maps"
 	"net/http"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -27,6 +28,7 @@ type simLayer struct {
 
 	received, lost, recovered atomic.Uint64 // packets arriving from the publisher, and gaps in their sequence numbers
 	lastViewerPLI             atomic.Int64  // unix nanoseconds of the last viewer PLI forwarded to the publisher
+	lastPacket                atomic.Int64  // unix nanoseconds of the last packet handed to viewers
 	onKeyframe                func()        // replaces the RTCP write in tests
 }
 
@@ -54,6 +56,10 @@ func (l *simLayer) allowViewerPLI(now time.Time) bool {
 
 type simRegistry struct {
 	room, user string
+	claimed    bool // a publisher has joined under this name; viewers asking for a name do not claim it
+	current    *webrtc.PeerConnection
+	live       bool         // what was last reported to the presence handler; guarded by mu
+	lastRTP    atomic.Int64 // unix nanoseconds of the last packet from the current publisher; 0 = none yet
 	keyframes  [3]atomic.Uint64
 	mu         sync.RWMutex
 	layers     map[string]*simLayer
@@ -75,6 +81,9 @@ var nameOK = regexp.MustCompile(`^[A-Za-z0-9_-]{1,32}$`)
 type roomSet struct {
 	mu   sync.Mutex
 	regs map[string]*simRegistry
+	max  int // most publisher names in one room; 0 means no limit (the lab rooms)
+
+	report PresenceFunc
 }
 
 var rooms = &roomSet{regs: map[string]*simRegistry{}}
@@ -90,6 +99,43 @@ func (rs *roomSet) get(room, user string) *simRegistry {
 		rs.regs[key] = r
 	}
 	return r
+}
+
+// SetRoomCapacity limits how many different publisher names one room may have. Calls use 2: the
+// control plane never issues a third ticket, and this is the second line of defence if it ever did.
+func SetRoomCapacity(n int) {
+	rooms.mu.Lock()
+	rooms.max = n
+	rooms.mu.Unlock()
+}
+
+// claim is get for a publisher: it refuses a new name once the room already has max of them.
+func (rs *roomSet) claim(room, user string) (*simRegistry, bool) {
+	rs.mu.Lock()
+	defer rs.mu.Unlock()
+	key := room + "/" + user
+	r := rs.regs[key]
+	if r != nil && r.claimed {
+		return r, true
+	}
+	if rs.max > 0 {
+		names := 0
+		for _, other := range rs.regs {
+			if other.room == room && other.claimed {
+				names++
+			}
+		}
+		if names >= rs.max {
+			return nil, false
+		}
+	}
+	if r == nil {
+		r = newRegistry()
+		r.room, r.user = room, user
+		rs.regs[key] = r
+	}
+	r.claimed = true
+	return r, true
 }
 
 func (rs *roomSet) findSub(id string) *simSub {
@@ -253,9 +299,44 @@ func (r *simRegistry) dispatchAudio(pkt *rtp.Packet) {
 	}
 }
 
+// A layer silent this long is not being sent: an encoder switches layers off when its uplink or CPU cannot carry them.
+const layerSilent = 2 * time.Second
+
+var layersBySize = [...]string{"q", "h", "f"}
+
+// standIn picks the layer for a viewer whose target is not being sent: the next smaller one that is, else the
+// next larger. Empty means keep to the target.
+func standIn(target string, sending [len(layersBySize)]bool) string {
+	i := slices.Index(layersBySize[:], target)
+	if i < 0 || sending[i] {
+		return ""
+	}
+	for j := i - 1; j >= 0; j-- {
+		if sending[j] {
+			return layersBySize[j]
+		}
+	}
+	for j := i + 1; j < len(layersBySize); j++ {
+		if sending[j] {
+			return layersBySize[j]
+		}
+	}
+	return ""
+}
+
 func (r *simRegistry) dispatch(rid string, pkt *rtp.Packet) {
+	now := time.Now().UnixNano()
+	var sending [len(layersBySize)]bool
 	r.mu.RLock()
 	layer := r.layers[rid]
+	if layer != nil {
+		layer.lastPacket.Store(now)
+	}
+	for i, id := range layersBySize {
+		if l := r.layers[id]; l != nil {
+			sending[i] = now-l.lastPacket.Load() < int64(layerSilent)
+		}
+	}
 	subs := make([]*simSub, 0, len(r.subs))
 	for _, s := range r.subs {
 		subs = append(subs, s)
@@ -266,6 +347,6 @@ func (r *simRegistry) dispatch(rid string, pkt *rtp.Packet) {
 			s.warnMismatch(layer.codec.MimeType)
 			continue
 		}
-		s.sel.handle(rid, pkt)
+		s.sel.forward(rid, pkt, standIn(s.sel.targetLayer(), sending))
 	}
 }

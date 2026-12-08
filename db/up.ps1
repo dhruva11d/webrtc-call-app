@@ -17,6 +17,10 @@ if (-not (Select-String -Path $envFile -Pattern "^CALL_JWT_SECRET=" -Quiet)) {
   [System.IO.File]::AppendAllLines($envFile, [string[]]@("CALL_JWT_SECRET=$(New-RandomHex)"))
   Write-Host "added a token signing key to db\.env"
 }
+if (-not (Select-String -Path $envFile -Pattern "^SFU_ROOM_SECRET=" -Quiet)) {
+  [System.IO.File]::AppendAllLines($envFile, [string[]]@("SFU_ROOM_SECRET=$(New-RandomHex)"))
+  Write-Host "added a media ticket key to db\.env"
+}
 Push-Location $PSScriptRoot
 try {
   docker compose up -d --wait

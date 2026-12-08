@@ -251,3 +251,89 @@ func TestAudioReachesOnlyViewersThatAskedForIt(t *testing.T) {
 		t.Fatalf("the audio viewer must get both packets, got %d", got)
 	}
 }
+
+func TestARoomRefusesAThirdPublisherNameButNotAReturningOne(t *testing.T) {
+	rs := newRooms()
+	rs.max = 2
+	if _, ok := rs.claim("call1", "alice"); !ok {
+		t.Fatal("first publisher must be allowed")
+	}
+	if _, ok := rs.claim("call1", "bob"); !ok {
+		t.Fatal("second publisher must be allowed")
+	}
+	if _, ok := rs.claim("call1", "carol"); ok {
+		t.Fatal("a third name in a room of two must be refused")
+	}
+	if _, ok := rs.claim("call1", "alice"); !ok {
+		t.Fatal("alice reconnecting after a network change must not be refused")
+	}
+	if _, ok := rs.claim("call2", "carol"); !ok {
+		t.Fatal("another room has its own capacity")
+	}
+}
+
+func TestViewersAskingForNamesDoNotUseUpTheRoom(t *testing.T) {
+	rs := newRooms()
+	rs.max = 2
+	for _, name := range []string{"x", "y", "z"} {
+		rs.get("call1", name) // what a viewer does when it asks to watch a name
+	}
+	if _, ok := rs.claim("call1", "alice"); !ok {
+		t.Fatal("names that only viewers asked for must not count against the room")
+	}
+	if _, ok := rs.claim("call1", "bob"); !ok {
+		t.Fatal("second publisher must still be allowed")
+	}
+}
+
+func TestNoLimitByDefaultSoLabRoomsKeepWorking(t *testing.T) {
+	rs := newRooms()
+	for i := range 12 {
+		if _, ok := rs.claim("lab", string(rune('a'+i))); !ok {
+			t.Fatalf("publisher %d refused in an unlimited room", i)
+		}
+	}
+}
+
+func TestThePublishEndpointRefusesBadTicketsAndAThirdPublisherBeforeTouchingMedia(t *testing.T) {
+	auth, err := roomauth.New("0123456789abcdef-test-secret")
+	if err != nil {
+		t.Fatal(err)
+	}
+	SetRoomCapacity(2)
+	defer SetRoomCapacity(0)
+	handler := PublishHandler(nil, auth) // refused or malformed requests never reach the media API
+	post := func(room, user, bearer string) int {
+		req := httptest.NewRequest("POST", "/simulcast?room="+room+"&user="+user, nil)
+		if bearer != "" {
+			req.Header.Set("Authorization", "Bearer "+bearer)
+		}
+		w := httptest.NewRecorder()
+		handler(w, req)
+		return w.Code
+	}
+	ticket := func(room, user string) string { return auth.CallToken(room, user, time.Minute) }
+
+	if got := post("callx", "alice", ""); got != http.StatusUnauthorized {
+		t.Fatalf("no ticket: %d", got)
+	}
+	if got := post("callx", "alice", ticket("callx", "bob")); got != http.StatusUnauthorized {
+		t.Fatalf("a ticket for another name: %d", got)
+	}
+	if got := post("callx", "alice", ticket("othercall", "alice")); got != http.StatusUnauthorized {
+		t.Fatalf("a ticket for another room: %d", got)
+	}
+	// Allowed requests get as far as reading the offer, which is empty here: 400, not 401 or 409.
+	if got := post("callx", "alice", ticket("callx", "alice")); got != http.StatusBadRequest {
+		t.Fatalf("first publisher: %d", got)
+	}
+	if got := post("callx", "bob", ticket("callx", "bob")); got != http.StatusBadRequest {
+		t.Fatalf("second publisher: %d", got)
+	}
+	if got := post("callx", "carol", ticket("callx", "carol")); got != http.StatusConflict {
+		t.Fatalf("a third publisher holding a perfectly valid ticket must be refused: %d", got)
+	}
+	if got := post("callx", "alice", ticket("callx", "alice")); got != http.StatusBadRequest {
+		t.Fatalf("alice coming back must still be let in: %d", got)
+	}
+}

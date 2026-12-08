@@ -128,7 +128,7 @@ The tests create a temporary database each and drop it. **If `db\.env` does not 
 
 Never edit a migration that has been applied; add `0002_...sql`. The runner refuses an edited file.
 
-## 4c. Account server (phase P1, in progress)
+## 4c. Account and call server (phases P1 and P2)
 
 A separate program from the media server, for now. Start the database first (4b); that also adds the token signing key to `db\.env`.
 ```
@@ -141,7 +141,7 @@ Invoke-RestMethod -Method Post -Uri http://127.0.0.1:8099/v1/register -Body '{"u
 ```
 The reply contains tokens: treat them like passwords. Running it again answers `username_taken`.
 
-Invites and connections use the same server. `POST /v1/invite` (with `Authorization: Bearer ACCESS_TOKEN` from a register or login reply) returns a code once; another signed-in person sends it to `POST /v1/invite/redeem` as `{"code":"..."}`; `GET /v1/connections` then lists each other. Calls between people who are not connected are refused by the call code (`ErrNotConnected`); that is tested, but no endpoint starts calls yet.
+Invites and connections use the same server. `POST /v1/invite` (with `Authorization: Bearer ACCESS_TOKEN` from a register or login reply) returns a code once; another signed-in person sends it to `POST /v1/invite/redeem` as `{"code":"..."}`; `GET /v1/connections` then lists each other. Calls between people who are not connected are refused (`not_connected`).
 
 **Someone forgot their password** (there is no email). With the database running, in a PowerShell window:
 ```
@@ -154,7 +154,13 @@ It asks twice for the new password without showing it, sets it, clears any lock 
 
 **Deleting an account:** `DELETE /v1/me` with `{"password":"..."}` removes the user and everything they own for good. It is refused with `in_call` while they are in a call. The `deleted_at` column in `users` is not used: deletion is real removal.
 
-Account and invite tests: `go test -count=1 -v ./internal/auth/ ./internal/invites/ ./internal/calls/`. Guess speed on this PC: `go test -run XXX -bench . -cpu 1 ./internal/auth/`.
+**Calls (phase P2).** The same server now also serves the WebSocket `ws://127.0.0.1:8099/v1/events` and `GET /v1/calls/{id}`, and runs the sweeper that ends overdue calls once a second (and once at start, so a restart settles everything that expired while it was down). Stop it with Ctrl+C. There is no app yet, so the way to try it is a script that plays two phones: the tests in `internal/events/` do exactly that against a real database. Node 22 also has a built-in `WebSocket`, which is enough to write a quick two-phone script of your own against this server.
+
+**Media for calls.** The call server now contains the media server: `go run ./cmd/api` serves both, on one address, when `db\.env` has `SFU_ROOM_SECRET` (run `db\up.ps1` once to create it). Without that key it serves no media, because a media server without a key lets anyone in. Phones get tickets that point to `-sfu-url` (default: the server's own address; for real phones use the tailnet address, for example `-sfu-url http://100.x.y.z:8099` and `-addr 0.0.0.0:8099` or the tailnet address). It also takes `-udp-port`, `-public-ip` and `-viewer-udp-ports` like the lab media server (mind the Windows reserved ports in section 9). Each room holds two publishers; a call's room is closed when the call ends.
+
+The standalone lab server (`go run ./cmd/sfu`, or `deploy\sfu-dev.ps1` for one with the same key and capacity 2) is still there for the lab pages and checks.
+
+Account, invite and call tests: `go test -count=1 -v ./internal/auth/ ./internal/invites/ ./internal/calls/ ./internal/events/`. Guess speed on this PC: `go test -run XXX -bench . -cpu 1 ./internal/auth/`.
 
 ## 5. Run a call
 
@@ -191,6 +197,24 @@ A token is bound to its room and name. A name that does not match its token give
 ### 5.3 Watch from the PC
 Open the printed `Watch on the PC` link (grid of everyone live). One publisher with controls:
 `http://127.0.0.1:8090/simulcast-view.html?room=demo&from=dhruva&token=VIEWER_TOKEN` where the viewer token is `bin\roomtoken.exe -role sub -room demo -ttl 24h` (with `SFU_ROOM_SECRET` set in that window).
+
+### 5.4 The call app on two phones (phase P4)
+The app is in `C:\Users\HP\StudioProjects\android-call-app`.
+
+**Phone on USB, or emulator (for development):** start the database, run `powershell -ExecutionPolicy Bypass -File D:\webrtc-call-app\deploy\calls-usb.ps1`, then press Run in Android Studio with `lib/main_dev.dart`. The sign-in screen shows the server the build uses; here it is `http://127.0.0.1:8099`. Media still travels over Tailscale or Wi-Fi, not the cable.
+
+**Without a cable (the real test):** PC and both phones with Tailscale on, same tailnet. The APK must be built with the PC's address (step 3); the Run button does not do that.
+
+1. Database (4b): `powershell -ExecutionPolicy Bypass -File D:\webrtc-call-app\db\up.ps1`
+2. Server, in PowerShell **as Administrator** the first time. Leave the window open: it is the server log.
+```
+cd D:\webrtc-call-app
+powershell -ExecutionPolicy Bypass -File deploy\calls-tailnet.ps1
+```
+3. APK, in a second window: `powershell -ExecutionPolicy Bypass -File C:\Users\HP\StudioProjects\android-call-app\build-apk.ps1`
+4. Put the APK it names (`dist\call-tailnet.apk`, never the one under `build\`) on both phones: copy the file, or add `-Install` to step 3 with the phones plugged in. On each sign-in screen check the line `Server: http://100.x.y.z:8099`.
+5. Phone A: **Create account**, then **Create invite**, and send the code to phone B. Phone B: **Create account**, then **Enter code**.
+6. Keep the app open on both (nothing wakes a closed app until phase P5). Press the camera button next to a name, accept on the other phone, and allow camera and microphone.
 
 ---
 

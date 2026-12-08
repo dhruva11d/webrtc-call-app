@@ -318,6 +318,16 @@ func TestOnlyConnectedPeopleCanCallEachOther(t *testing.T) {
 	}
 }
 
+func TestACallToSomethingThatIsNotAUserIdIsRefusedLikeAStranger(t *testing.T) {
+	s, pool := setup(t)
+	meena := newUser(t, pool, "meena")
+	for _, to := range []string{"", "ravi", "not-a-uuid", nobody, "'; drop table users; --"} {
+		if _, err := s.Start(context.Background(), "", meena, to); !errors.Is(err, ErrNotConnected) {
+			t.Errorf("to %q: want ErrNotConnected, got %v", to, err)
+		}
+	}
+}
+
 func TestAStrangerCannotLearnThatSomeoneIsBusy(t *testing.T) {
 	s, pool := setup(t)
 	ravi, meena := pair(t, pool, "ravi", "meena")

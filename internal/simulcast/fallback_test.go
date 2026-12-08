@@ -1,0 +1,88 @@
+package simulcast
+
+import (
+	"testing"
+	"time"
+
+	"github.com/pion/rtp"
+)
+
+func oneViewer(target string, layers ...string) (*simRegistry, *simSub, *[]*rtp.Packet) {
+	got := &[]*rtp.Packet{}
+	sel := &selector{target: target, write: func(p *rtp.Packet) error { *got = append(*got, p); return nil }}
+	sub := &simSub{id: "viewer-1", sel: sel}
+	r := &simRegistry{layers: map[string]*simLayer{}, subs: map[string]*simSub{"a": sub}, rates: map[string]float64{}}
+	for _, rid := range layers {
+		r.layers[rid] = &simLayer{}
+	}
+	return r, sub, got
+}
+
+// A weak sender (an emulator, a phone on a poor uplink) sends only the small picture. A viewer waiting
+// for the middle one must be given the small one, not a black screen.
+func TestAViewerGetsTheSmallPictureWhenTheOneItWantsIsNotSent(t *testing.T) {
+	r, sub, got := oneViewer("h", "q")
+	r.dispatch("q", mk(1, 100, keyPayload))
+	if len(*got) != 1 || sub.sel.currentLayer() != "q" {
+		t.Fatalf("want the q keyframe forwarded, got %d packets, current %q", len(*got), sub.sel.currentLayer())
+	}
+}
+
+func TestTheViewerReturnsToItsLayerWhenItIsSentAndLeavesItAgainWhenItStops(t *testing.T) {
+	r, sub, got := oneViewer("h", "q", "h")
+	r.dispatch("h", mk(1, 100, keyPayload))
+	r.dispatch("q", mk(50, 100, keyPayload))
+	if len(*got) != 1 || sub.sel.currentLayer() != "h" {
+		t.Fatalf("q must not replace a target that is being sent: %d packets, current %q", len(*got), sub.sel.currentLayer())
+	}
+
+	r.layers["h"].lastPacket.Store(time.Now().Add(-2 * layerSilent).UnixNano())
+	r.dispatch("q", mk(51, 103, keyPayload))
+	if sub.sel.currentLayer() != "q" {
+		t.Fatalf("a target that stopped must be replaced by q, current %q", sub.sel.currentLayer())
+	}
+
+	r.dispatch("h", mk(2, 200, keyPayload))
+	if sub.sel.currentLayer() != "h" || sub.sel.targetLayer() != "h" {
+		t.Fatalf("must go back to h, current %q target %q", sub.sel.currentLayer(), sub.sel.targetLayer())
+	}
+}
+
+func TestTheStandInIsTheNearestSmallerLayerBeforeAnyLargerOne(t *testing.T) {
+	for _, c := range []struct {
+		target  string
+		sending [3]bool
+		want    string
+	}{
+		{"f", [3]bool{true, true, false}, "h"},
+		{"h", [3]bool{true, false, true}, "q"},
+		{"q", [3]bool{false, true, true}, "h"},
+		{"h", [3]bool{true, true, true}, ""},
+		{"h", [3]bool{}, ""},
+	} {
+		if got := standIn(c.target, c.sending); got != c.want {
+			t.Errorf("standIn(%q, %v) = %q, want %q", c.target, c.sending, got, c.want)
+		}
+	}
+}
+
+func TestAPublisherReconnectingWhileAViewerWaitsForAKeyframeDoesNotDeadlock(t *testing.T) {
+	r, sub, _ := oneViewer("h")
+	inside := make(chan struct{})
+	sub.sel.askKeyframe = func(rid string) {
+		close(inside)
+		time.Sleep(100 * time.Millisecond) // long enough for newPublisher to be waiting
+		r.askKeyframe(rid, kfSelector, "test")
+	}
+	done := make(chan struct{}, 2)
+	go func() { sub.sel.handle("h", mk(1, 100, deltaPayload)); done <- struct{}{} }()
+	<-inside
+	go func() { r.newPublisher(); done <- struct{}{} }()
+	for range 2 {
+		select {
+		case <-done:
+		case <-time.After(3 * time.Second):
+			t.Fatal("deadlock between a keyframe request and a publisher reconnecting")
+		}
+	}
+}

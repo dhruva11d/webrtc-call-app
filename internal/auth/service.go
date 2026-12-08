@@ -235,12 +235,7 @@ func (s *Service) Authenticate(ctx context.Context, access string) (Identity, er
 	if err != nil {
 		return Identity{}, err
 	}
-	var alive bool
-	err = s.pool.QueryRow(ctx, `
-		SELECT EXISTS (SELECT 1 FROM sessions s JOIN users u ON u.id = s.user_id AND u.deleted_at IS NULL
-		               WHERE s.family_id = $1 AND s.user_id = $2 AND s.rotated_at IS NULL AND s.expires_at > now())
-		   AND NOT EXISTS (SELECT 1 FROM sessions WHERE family_id = $1 AND revoked_at IS NOT NULL)`,
-		family, userID).Scan(&alive)
+	alive, err := s.live(ctx, family, userID)
 	if err != nil {
 		return Identity{}, err
 	}
@@ -248,6 +243,21 @@ func (s *Service) Authenticate(ctx context.Context, access string) (Identity, er
 		return Identity{}, ErrUnauthorized
 	}
 	return Identity{UserID: userID, SessionID: family}, nil
+}
+
+// StillSignedIn reports whether a login is still valid, without looking at any token. A long-lived
+// WebSocket uses it, since its access token expires after 15 minutes but the socket may not.
+func (s *Service) StillSignedIn(ctx context.Context, id Identity) (bool, error) {
+	return s.live(ctx, id.SessionID, id.UserID)
+}
+
+func (s *Service) live(ctx context.Context, family, userID string) (alive bool, err error) {
+	err = s.pool.QueryRow(ctx, `
+		SELECT EXISTS (SELECT 1 FROM sessions s JOIN users u ON u.id = s.user_id AND u.deleted_at IS NULL
+		               WHERE s.family_id = $1 AND s.user_id = $2 AND s.rotated_at IS NULL AND s.expires_at > now())
+		   AND NOT EXISTS (SELECT 1 FROM sessions WHERE family_id = $1 AND revoked_at IS NOT NULL)`,
+		family, userID).Scan(&alive)
+	return alive, err
 }
 
 // Logout ends this login and unregisters the user's phone for push. There is one device per user, and

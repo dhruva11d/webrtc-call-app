@@ -150,3 +150,32 @@ func TestDenyReasonNamesTheCauseButNeverTheToken(t *testing.T) {
 		}
 	}
 }
+
+func TestTheTokenMayComeInTheAuthorizationHeaderAndTheHeaderWins(t *testing.T) {
+	a := newAuth(t)
+	good := a.Sign(RolePublish, "demo", "alice", time.Hour)
+	bad := a.Sign(RolePublish, "demo", "mallory", time.Hour)
+	try := func(header, query string) int {
+		req := httptest.NewRequest("POST", "/x?token="+query, nil)
+		if header != "" {
+			req.Header.Set("Authorization", header)
+		}
+		w := httptest.NewRecorder()
+		if a.Check(w, req, RolePublish, "demo", "alice") {
+			return 200
+		}
+		return w.Code
+	}
+	if got := try("Bearer "+good, ""); got != 200 {
+		t.Fatalf("a header token must work, got %d", got)
+	}
+	if got := try("", good); got != 200 {
+		t.Fatalf("the query token of the lab pages must still work, got %d", got)
+	}
+	if got := try("Bearer "+bad, good); got != 401 {
+		t.Fatalf("a wrong header must not be rescued by a right query token, got %d", got)
+	}
+	if got := try("Bearer", ""); got != 401 {
+		t.Fatalf("an empty bearer must be denied, got %d", got)
+	}
+}

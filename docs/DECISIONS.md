@@ -44,3 +44,16 @@ Each record: what was decided, why, what it costs, and when to look again. The p
 **Why.** End-to-end is its own project.
 **Cost.** The privacy text must say the server can see media.
 **Revisit** before serving anyone who needs privacy from the operator.
+
+## ADR 8: media tickets from the call service, in a header, with a second limit at the SFU
+**Decision.** (2026-12-07) The call service makes each person's SFU ticket when a call is accepted: one call room, one participant name, 5 minutes, renewable with `call.media`. The SFU takes it from the `Authorization` header (the query form stays for the lab pages) and, with `-room-capacity 2`, refuses a third publisher name.
+**Why.** The control plane decides who is in which call and the media plane only enforces it. A header keeps tickets out of URLs and logs. A second limit at the SFU means one bug in the call service cannot let a stranger in.
+**Cost.** The API and the SFU must share `SFU_ROOM_SECRET`. Anyone holding a valid ticket can hand it to someone else for 5 minutes; viewers are not counted against the capacity.
+**Revisit** when the two programs become one process (later in P3), and before groups.
+
+## ADR 9: one process, and the SFU is the witness of media
+**Decision.** (2026-12-07) `cmd/api` serves the media server too (only if `SFU_ROOM_SECRET` exists), and the SFU tells the call service when a person's media starts or stops: on a closed connection at once, and after 3 s with no packets. The call service ends a finished call's room. A phone's own `media.state` no longer moves the call.
+**Why.** An `active` call used to have no deadline and nothing noticed a dead phone, so both people stayed busy for ever. The only party that sees the packets is the SFU, and a phone could otherwise claim "connected" while nothing flows.
+**Cost.** One process: a media crash takes down calls and the API, and the lab server (`cmd/sfu`) is now a second copy of the same code. A 3 s outage makes the call show `reconnecting` for a moment. Presence is kept in memory, so after a restart both people count as gone until packets arrive (the call then recovers if they are still there).
+**Revisit** if the media load needs its own machine, or before groups (presence is per person and already works for more than two).
+

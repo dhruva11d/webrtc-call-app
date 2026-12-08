@@ -1,5 +1,6 @@
-// Command api serves the account endpoints. It is a separate process from the media server until
-// calls are tied to media (phase P3), so that today's calls keep working without a database.
+// Command api is the call server: accounts, invites, calls over a WebSocket, and the media server (SFU)
+// in the same process, so that the SFU can tell the call service at once when a person's media stops.
+// Without SFU_ROOM_SECRET it serves no media at all, because an SFU with no secret accepts anyone.
 package main
 
 import (
@@ -7,16 +8,25 @@ import (
 	"flag"
 	"log"
 	"net/http"
+	"os"
+	"os/signal"
 	"time"
 
 	"call-app/internal/auth"
+	"call-app/internal/calls"
 	"call-app/internal/db"
 	"call-app/internal/devices"
+	"call-app/internal/events"
 	"call-app/internal/invites"
 )
 
 func main() {
 	addr := flag.String("addr", "127.0.0.1:8099", "HTTP address of the control API")
+	sfuURL := flag.String("sfu-url", "", "address phones use to reach the media server (default: http://ADDR; use the tailnet address for real phones)")
+	udpPort := flag.Int("udp-port", 0, "fixed UDP port for all media (0 = random ports)")
+	publicIP := flag.String("public-ip", "", "public IP phones should send media to, when behind NAT")
+	viewerPorts := flag.String("viewer-udp-ports", "", "UDP port range for viewers, for example 50001-50100")
+	logDir := flag.String("log-dir", "calllogs", "directory where phones upload call logs")
 	flag.Parse()
 
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
@@ -47,6 +57,29 @@ func main() {
 	auth.Routes(mux, service)
 	invites.Routes(mux, invites.NewService(pool), service.Require)
 	devices.Routes(mux, devices.NewService(pool), service.Require)
+	store, hub := calls.NewStore(pool), events.NewHub()
+	callEvents := events.NewServer(service, store, hub)
+	stop, release := signal.NotifyContext(context.Background(), os.Interrupt)
+	defer release()
+	var rooms events.RoomCloser
+	if secret, err := db.Setting("SFU_ROOM_SECRET"); err != nil {
+		log.Print("api: SFU_ROOM_SECRET is not set (run db/up.ps1): no media server, and accepted calls carry no tickets")
+	} else {
+		url := *sfuURL
+		if url == "" {
+			url = "http://" + *addr
+		}
+		var err error
+		rooms, err = events.MountMedia(mux, callEvents, events.MediaOptions{Secret: secret, SFUURL: url,
+			UDPPort: *udpPort, PublicIP: *publicIP, ViewerPorts: *viewerPorts, LogDir: *logDir}, stop)
+		if err != nil {
+			log.Fatal(err)
+		}
+	}
+	events.Routes(mux, callEvents, service.Require)
+
+	// The sweeper has its own context: the startup one ends after a minute.
+	go (&events.Sweeper{Calls: store, Notify: hub, Rooms: rooms}).Run(stop)
 
 	server := &http.Server{
 		Addr:              *addr,
@@ -55,6 +88,14 @@ func main() {
 		ReadTimeout:       15 * time.Second,
 		WriteTimeout:      30 * time.Second,
 	}
+	go func() {
+		<-stop.Done()
+		shutdown, done := context.WithTimeout(context.Background(), 5*time.Second)
+		defer done()
+		server.Shutdown(shutdown)
+	}()
 	log.Printf("api: listening on http://%s", *addr)
-	log.Fatal(server.ListenAndServe())
+	if err := server.ListenAndServe(); err != http.ErrServerClosed {
+		log.Fatal(err)
+	}
 }

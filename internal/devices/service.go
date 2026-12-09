@@ -19,6 +19,21 @@ type Service struct{ pool *pgxpool.Pool }
 
 func NewService(pool *pgxpool.Pool) *Service { return &Service{pool: pool} }
 
+func (s *Service) Token(ctx context.Context, userID string) (string, error) {
+	var token string
+	err := s.pool.QueryRow(ctx, "SELECT push_token FROM devices WHERE user_id = $1", userID).Scan(&token)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", nil
+	}
+	return token, err
+}
+
+// Forget removes a device whose token Firebase says is dead, so nobody keeps pushing to it.
+func (s *Service) Forget(ctx context.Context, token string) error {
+	_, err := s.pool.Exec(ctx, "DELETE FROM devices WHERE push_token = $1", token)
+	return err
+}
+
 // Register makes pushToken the user's one device. If the token was registered by someone else, such as
 // the previous owner of the phone, it moves: a token must never ring two accounts.
 func (s *Service) Register(ctx context.Context, userID, pushToken, appVersion string) error {

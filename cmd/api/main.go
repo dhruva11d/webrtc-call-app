@@ -18,7 +18,27 @@ import (
 	"call-app/internal/devices"
 	"call-app/internal/events"
 	"call-app/internal/invites"
+	"call-app/internal/push"
 )
+
+// ringer pushes to closed apps when db/firebase-key.json exists; without it only phones with the app open ring.
+func ringer(tokens push.Tokens) events.Pusher {
+	path, err := db.FilePath("firebase-key.json")
+	if err != nil {
+		log.Print("api: no db/firebase-key.json: a call rings only phones that have the app open")
+		return nil
+	}
+	key, err := os.ReadFile(path)
+	if err != nil {
+		log.Fatalf("api: cannot read the Firebase key: %v", err)
+	}
+	sender, err := push.NewFCM(key)
+	if err != nil {
+		log.Fatal(err)
+	}
+	log.Printf("api: push to closed apps through Firebase project %s", sender.Project)
+	return &push.Ringer{Tokens: tokens, Sender: sender}
+}
 
 func main() {
 	addr := flag.String("addr", "127.0.0.1:8099", "HTTP address of the control API")
@@ -56,9 +76,11 @@ func main() {
 	mux := http.NewServeMux()
 	auth.Routes(mux, service)
 	invites.Routes(mux, invites.NewService(pool), service.Require)
-	devices.Routes(mux, devices.NewService(pool), service.Require)
+	deviceService := devices.NewService(pool)
+	devices.Routes(mux, deviceService, service.Require)
 	store, hub := calls.NewStore(pool), events.NewHub()
 	callEvents := events.NewServer(service, store, hub)
+	callEvents.Push = ringer(deviceService)
 	stop, release := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer release()
 	var rooms events.RoomCloser

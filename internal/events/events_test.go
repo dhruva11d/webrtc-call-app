@@ -19,6 +19,7 @@ import (
 	"call-app/internal/calls"
 	"call-app/internal/db/dbtest"
 	"call-app/internal/mediatoken"
+	"call-app/internal/push"
 	"call-app/internal/roomauth"
 )
 
@@ -985,4 +986,52 @@ func TestAPhonesOwnMediaReportCannotOverruleTheSFU(t *testing.T) {
 	}
 	mp.quiet()
 	rp.quiet()
+}
+
+type fakePush struct {
+	mu   sync.Mutex
+	rung []push.Message
+	to   []string
+}
+
+func (f *fakePush) Ring(calleeID string, m push.Message) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.to, f.rung = append(f.to, calleeID), append(f.rung, m)
+}
+
+func TestANewCallPushesToTheCalleeOnceAndARetryOrABusyCalleeDoesNot(t *testing.T) {
+	r := newRig(t)
+	pushed := &fakePush{}
+	r.srv.Push = pushed
+	meena, ravi := r.pair("meena", "ravi")
+	mp, _ := r.online(meena)
+	rp, _ := r.online(ravi)
+
+	mp.send(msg{"type": "call.start", "id": "same", "to_user_id": ravi.id})
+	first := mp.expect("call.state")
+	rp.expect("call.incoming")
+	mp.send(msg{"type": "call.start", "id": "same", "to_user_id": ravi.id})
+	mp.expect("call.state")
+	rp.expect("call.incoming")
+
+	if len(pushed.rung) != 1 || pushed.to[0] != ravi.id {
+		t.Fatalf("one push, to ravi, got %v", pushed.to)
+	}
+	m := pushed.rung[0]
+	if m.CallID != first["call_id"] || m.CallerName != "Name meena" || time.Until(m.ExpiresAt) < 30*time.Second {
+		t.Fatalf("the push must name the call, the caller and the ring's end: %+v", m)
+	}
+
+	// Ravi is now in a call: a third person calling him is told busy and he is not disturbed.
+	kiran := r.user("kiran")
+	r.link(kiran, ravi)
+	kp, _ := r.online(kiran)
+	kp.send(msg{"type": "call.start", "id": "k1", "to_user_id": ravi.id})
+	if st := kp.expect("call.state"); st["end_reason"] != "busy" {
+		t.Fatalf("want busy, got %v", st)
+	}
+	if len(pushed.rung) != 1 {
+		t.Fatalf("a busy callee must not be pushed to, got %d pushes", len(pushed.rung))
+	}
 }

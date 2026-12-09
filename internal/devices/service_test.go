@@ -172,3 +172,31 @@ func TestOverHTTPAndLogoutUnregistersThePhone(t *testing.T) {
 		t.Fatal("after logout the phone must not stay registered for this account")
 	}
 }
+
+func TestTokenFindsTheUsersPhoneAndForgetRemovesADeadOne(t *testing.T) {
+	pool := dbtest.Migrated(t)
+	s := NewService(pool)
+	ctx := context.Background()
+	ravi, meena := newUser(t, pool, "ravi"), newUser(t, pool, "meena")
+	if tok, err := s.Token(ctx, ravi); err != nil || tok != "" {
+		t.Fatalf("no phone registered: want empty, got %q %v", tok, err)
+	}
+	if err := s.Register(ctx, ravi, "ravi-token", "1.0.0"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Register(ctx, meena, "meena-token", "1.0.0"); err != nil {
+		t.Fatal(err)
+	}
+	if tok, _ := s.Token(ctx, ravi); tok != "ravi-token" {
+		t.Fatalf("got %q", tok)
+	}
+	if err := s.Forget(ctx, "ravi-token"); err != nil {
+		t.Fatal(err)
+	}
+	if tok, _ := s.Token(ctx, ravi); tok != "" {
+		t.Fatalf("a forgotten token must be gone, got %q", tok)
+	}
+	if tok, _ := s.Token(ctx, meena); tok != "meena-token" {
+		t.Fatal("forgetting one phone must not touch another")
+	}
+}

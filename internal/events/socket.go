@@ -14,6 +14,7 @@ import (
 	"call-app/internal/calls"
 	"call-app/internal/httpapi"
 	"call-app/internal/mediatoken"
+	"call-app/internal/push"
 )
 
 // validate:allow M07 every write goes through one goroutine per socket (client.writeLoop); the only other write is the refusal in hello, before that goroutine exists
@@ -33,6 +34,11 @@ type MediaIssuer interface {
 	For(room, userID, peerID string) mediatoken.Info
 }
 
+// Pusher wakes the callee's phone when its app is closed; push.Ringer, or a fake in tests.
+type Pusher interface {
+	Ring(calleeID string, m push.Message)
+}
+
 // RoomCloser ends the media of a finished call: simulcast.CloseRoom, or a fake in tests.
 type RoomCloser interface {
 	CloseRoom(room string) int
@@ -46,6 +52,8 @@ type Server struct {
 	Media MediaIssuer
 	// Rooms is optional: with it, a call that ends has its media room closed.
 	Rooms RoomCloser
+	// Push is optional: with it, a new call also rings the callee's phone through Firebase.
+	Push Pusher
 	// MediaObserved is true when the SFU reports media presence itself (Presence). A phone's own
 	// media.state is then only acknowledged, so it cannot overrule what the SFU sees.
 	MediaObserved bool
@@ -265,6 +273,10 @@ func (s *Server) start(ctx context.Context, c *client, id auth.Identity, m inbou
 	}
 	s.Hub.Send(call.CalleeID, incoming{V: version, Type: "call.incoming", CallID: v.ID,
 		From: person{ID: v.PeerID, DisplayName: v.PeerName}, ExpiresAt: *v.Deadline})
+	// Only for a call that is new: a retried request must not ring the phone twice.
+	if s.Push != nil && call.Changed {
+		s.Push.Ring(call.CalleeID, push.Message{CallID: v.ID, CallerName: v.PeerName, ExpiresAt: *v.Deadline})
+	}
 }
 
 func (s *Server) received(ctx context.Context, c *client, id auth.Identity, m inbound) {

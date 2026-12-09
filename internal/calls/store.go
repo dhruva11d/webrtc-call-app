@@ -104,8 +104,9 @@ func (s *Store) Start(ctx context.Context, requestID, callerID, calleeID string)
 		return Call{}, ErrInvalid
 	}
 	for range 3 {
-		call, _, err := s.insert(ctx, requestID, callerID, calleeID, StateRinging, "")
+		call, existing, err := s.insert(ctx, requestID, callerID, calleeID, StateRinging, "")
 		if !isOpenCallConflict(err) {
+			call.Changed = err == nil && !existing
 			return call, err
 		}
 		// The caller is checked first: when two users call each other at once, the loser is the one

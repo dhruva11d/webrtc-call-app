@@ -1,6 +1,6 @@
 # Control protocol v1 (draft for your review)
 
-How the app and the backend talk. Built so far: accounts, invites and connections, device registration (section 2), the call state machine (`internal/calls`), and the WebSocket and sweeper (`internal/events`, section 3). Not built: push (P5) and the media binding (P3). Media signaling (offer and answer to the SFU) stays as it is today.
+How the app and the backend talk. Built so far: accounts, invites and connections, device registration (section 2), the call state machine (`internal/calls`), and the WebSocket and sweeper (`internal/events`, section 3). Push (section 9) is sent by the server but no app receives it yet (P5 step 5.3). Media signaling (offer and answer to the SFU) stays as it is today.
 
 ## 1. Rules for every message
 1. The server is the only authority on call state. A client message is a **request**; the answer is the call's **real** state.
@@ -131,3 +131,15 @@ The media server runs inside the call server, and **it** reports who is sending 
 What follows is the normal state machine: both present makes the call `active` (359 ms after both connected in the test); a person gone makes it `reconnecting` for **both** phones, with the 30 s deadline; present again makes it `active` again; still gone at the deadline ends it as `dropped`. So the other phone learns that its peer left in under 5 seconds, as `call.state` `reconnecting`, and the app shows "reconnecting" until the call recovers or ends.
 
 Because the SFU is the witness, a phone's own `media.state` is only answered with the call's real state and changes nothing while the media server is in this process; the message stays for older clients and for a setup without the embedded SFU. When a call ends, however it ends (hang-up, decline, cancel, missed, failed, dropped), its media room is closed: every connection in it is closed and the room is forgotten.
+
+## 9. Push for an incoming call (P5)
+Sent by the server to the callee's phone through Firebase when a call starts ringing, once per call. It is a data message, priority HIGH, with a time to live equal to the time left in the ring:
+
+| field | value |
+|---|---|
+| `type` | `incoming_call` |
+| `call_id` | the call |
+| `caller_name` | the caller's display name |
+| `expires_at` | end of the ring, RFC 3339, UTC |
+
+The phone shows the call only if `expires_at` is still in the future and it does not already show that `call_id`. The push carries no secret and no media ticket; the phone gets its ticket by accepting over the socket as before. A phone that never gets the push is told the truth when it connects (section 5).

@@ -14,3 +14,7 @@ node_modules/
 
 # Local MCP connection settings can hold a token
 .mcp.json
+
+# Firebase service account key: lets anyone send push as this project
+/db/firebase-key.json
+*-firebase-adminsdk-*.json

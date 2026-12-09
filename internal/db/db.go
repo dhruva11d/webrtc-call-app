@@ -75,6 +75,26 @@ func Setting(key string) (string, error) {
 	}
 }
 
+// FilePath finds db/<name> in this directory or a parent, for files that are too big for the environment,
+// such as the Firebase key.
+func FilePath(name string) (string, error) {
+	dir, err := os.Getwd()
+	if err != nil {
+		return "", err
+	}
+	for {
+		p := filepath.Join(dir, "db", name)
+		if _, err := os.Stat(p); err == nil {
+			return p, nil
+		}
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			return "", fmt.Errorf("db/%s not found", name)
+		}
+		dir = parent
+	}
+}
+
 // Open returns a pool that has proved it can reach the server.
 func Open(ctx context.Context, url string) (*pgxpool.Pool, error) {
 	pool, err := pgxpool.New(ctx, url)

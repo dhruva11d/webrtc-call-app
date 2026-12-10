@@ -14,6 +14,7 @@ type Sweeper struct {
 	Calls  *calls.Store
 	Notify Notifier
 	Rooms  RoomCloser    // optional: closes the media room of each call it ends
+	Push   Pusher        // optional: stops the callee's phone ringing for a missed call
 	Every  time.Duration // between sweeps; 1 s by default, so a ring ends within about a second of 45 s
 }
 
@@ -26,6 +27,9 @@ func (s *Sweeper) Sweep(ctx context.Context) (int, error) {
 	for _, c := range ended {
 		s.Notify.Send(c.CallerID, stateOf(c, ""))
 		s.Notify.Send(c.CalleeID, stateOf(c, ""))
+		if c.EndReason == calls.ReasonMissed {
+			stopRinging(ctx, s.Calls, s.Push, c)
+		}
 		if s.Rooms != nil && c.MediaRoom != "" {
 			s.Rooms.CloseRoom(c.MediaRoom)
 		}

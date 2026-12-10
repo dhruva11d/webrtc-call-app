@@ -101,7 +101,7 @@ func main() {
 	events.Routes(mux, callEvents, service.Require)
 
 	// The sweeper has its own context: the startup one ends after a minute.
-	go (&events.Sweeper{Calls: store, Notify: hub, Rooms: rooms}).Run(stop)
+	go (&events.Sweeper{Calls: store, Notify: hub, Rooms: rooms, Push: callEvents.Push}).Run(stop)
 
 	server := &http.Server{
 		Addr:              *addr,

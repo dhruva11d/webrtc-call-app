@@ -14,6 +14,8 @@ type Message struct {
 	CallID     string
 	CallerName string
 	ExpiresAt  time.Time
+	// Cancelled says the ring is over without an answer: the phone stops ringing and shows a missed call.
+	Cancelled bool
 }
 
 type Sender interface {
@@ -68,7 +70,7 @@ func (r *Ringer) ring(calleeID string, m Message) {
 	// Errors never carry the token: it is a credential for waking that phone.
 	switch err := r.Sender.Send(ctx, token, m); {
 	case err == nil:
-		log.Printf("push: sent for a new call")
+		log.Printf("push: sent")
 	case errors.Is(err, ErrTokenGone):
 		if ferr := r.Tokens.Forget(ctx, token); ferr != nil {
 			log.Printf("push: could not remove a dead token: %v", ferr)

@@ -1,6 +1,6 @@
 # Control protocol v1 (draft for your review)
 
-How the app and the backend talk. Built so far: accounts, invites and connections, device registration (section 2), the call state machine (`internal/calls`), and the WebSocket and sweeper (`internal/events`, section 3). Push (section 9) is sent by the server but no app receives it yet (P5 step 5.3). Media signaling (offer and answer to the SFU) stays as it is today.
+How the app and the backend talk. Built so far: accounts, invites and connections, device registration (section 2), the call state machine (`internal/calls`), and the WebSocket and sweeper (`internal/events`, section 3). Push (section 9) is sent by the server and received by the app (P5). Media signaling (offer and answer to the SFU) stays as it is today.
 
 ## 1. Rules for every message
 1. The server is the only authority on call state. A client message is a **request**; the answer is the call's **real** state.
@@ -143,3 +143,13 @@ Sent by the server to the callee's phone through Firebase when a call starts rin
 | `expires_at` | end of the ring, RFC 3339, UTC |
 
 The phone shows the call only if `expires_at` is still in the future and it does not already show that `call_id`. The push carries no secret and no media ticket; the phone gets its ticket by accepting over the socket as before. A phone that never gets the push is told the truth when it connects (section 5).
+
+When a ring ends without an answer (the caller cancelled, or nobody answered in time) the server sends a second push, priority HIGH, kept for 24 h:
+
+| field | value |
+|---|---|
+| `type` | `cancel_call` |
+| `call_id` | the call |
+| `caller_name` | the caller's display name |
+
+The phone removes the ringing notification and shows "missed call". A call the callee declined sends nothing.

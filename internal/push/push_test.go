@@ -191,3 +191,23 @@ func TestLiveFirebaseAcceptsTheKeyAndRecognisesAMadeUpToken(t *testing.T) {
 		t.Fatalf("want ErrTokenGone for a made-up token (anything else means the key or request was refused): %v", err)
 	}
 }
+
+func TestACalledOffRingIsSentEvenThoughItsTimeHasPassed(t *testing.T) {
+	var got map[string]any
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		json.NewDecoder(r.Body).Decode(&got)
+	}))
+	defer srv.Close()
+
+	if err := fcmAt(srv).Send(context.Background(), "tok-1", Message{CallID: "c1", CallerName: "Meena", Cancelled: true}); err != nil {
+		t.Fatal(err)
+	}
+	msg := got["message"].(map[string]any)
+	data := msg["data"].(map[string]any)
+	if data["type"] != "cancel_call" || data["call_id"] != "c1" || data["caller_name"] != "Meena" || data["expires_at"] != nil {
+		t.Fatalf("data: %v", data)
+	}
+	if android := msg["android"].(map[string]any); android["priority"] != "HIGH" || android["ttl"] != "86401s" {
+		t.Fatalf("a missed call must still arrive tomorrow: %v", android)
+	}
+}

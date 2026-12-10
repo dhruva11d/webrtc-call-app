@@ -1035,3 +1035,55 @@ func TestANewCallPushesToTheCalleeOnceAndARetryOrABusyCalleeDoesNot(t *testing.T
 		t.Fatalf("a busy callee must not be pushed to, got %d pushes", len(pushed.rung))
 	}
 }
+
+func TestARingThatIsNeverAnsweredIsCalledOffOnTheCalleesPhone(t *testing.T) {
+	r := newRig(t)
+	pushed := &fakePush{}
+	r.srv.Push = pushed
+	meena, ravi := r.pair("meena", "ravi")
+	mp, _ := r.online(meena)
+	rp, _ := r.online(ravi)
+	ring := func(id string) string {
+		mp.send(msg{"type": "call.start", "id": id, "to_user_id": ravi.id})
+		call := mp.expect("call.state")["call_id"].(string)
+		rp.expect("call.incoming")
+		return call
+	}
+	last := func() push.Message {
+		pushed.mu.Lock()
+		defer pushed.mu.Unlock()
+		return pushed.rung[len(pushed.rung)-1]
+	}
+	count := func() int {
+		pushed.mu.Lock()
+		defer pushed.mu.Unlock()
+		return len(pushed.rung)
+	}
+
+	cancelled := ring("a")
+	for i := 0; i < 2; i++ { // a retried cancel must not tell the phone twice
+		mp.send(msg{"type": "call.cancel", "id": "c", "call_id": cancelled})
+		mp.expect("call.state")
+	}
+	rp.expect("call.state")
+	if m := last(); count() != 2 || !m.Cancelled || m.CallID != cancelled || m.CallerName != "Name meena" {
+		t.Fatalf("one ring and one call-off, got %d, last %+v", count(), m)
+	}
+
+	declined := ring("b")
+	rp.send(msg{"type": "call.decline", "id": "d", "call_id": declined})
+	rp.expect("call.state")
+	mp.expect("call.state")
+	if count() != 3 || last().Cancelled {
+		t.Fatalf("a phone that declined needs no push, got %d", count())
+	}
+
+	missed := ring("e")
+	r.overdue(missed)
+	if _, err := (&Sweeper{Calls: r.store, Notify: r.hub, Push: pushed}).Sweep(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if m := last(); count() != 5 || !m.Cancelled || m.CallID != missed {
+		t.Fatalf("a missed call is called off too, got %d, last %+v", count(), m)
+	}
+}

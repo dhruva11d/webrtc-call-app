@@ -34,7 +34,7 @@ type MediaIssuer interface {
 	For(room, userID, peerID string) mediatoken.Info
 }
 
-// Pusher wakes the callee's phone when its app is closed; push.Ringer, or a fake in tests.
+// Pusher reaches the callee's phone when its app is closed; push.Ringer, or a fake in tests.
 type Pusher interface {
 	Ring(calleeID string, m push.Message)
 }
@@ -230,7 +230,10 @@ func (s *Server) dispatch(c *client, id auth.Identity, data []byte) bool {
 	case "call.decline":
 		s.transition(ctx, c, id, m, s.Calls.Decline)
 	case "call.cancel":
-		s.transition(ctx, c, id, m, s.Calls.Cancel)
+		// Changed to ended: the ring was cancelled, or its time ran out as this arrived.
+		if call, ok := s.transition(ctx, c, id, m, s.Calls.Cancel); ok && call.Changed && call.State == calls.StateEnded {
+			stopRinging(ctx, s.Calls, s.Push, call)
+		}
 	case "call.end":
 		s.transition(ctx, c, id, m, s.Calls.End)
 	case "media.state":
@@ -277,6 +280,19 @@ func (s *Server) start(ctx context.Context, c *client, id auth.Identity, m inbou
 	if s.Push != nil && call.Changed {
 		s.Push.Ring(call.CalleeID, push.Message{CallID: v.ID, CallerName: v.PeerName, ExpiresAt: *v.Deadline})
 	}
+}
+
+// stopRinging tells the phone of a call that was never answered to stop ringing.
+func stopRinging(ctx context.Context, store *calls.Store, p Pusher, call calls.Call) {
+	if p == nil {
+		return
+	}
+	v, err := store.Get(ctx, call.ID, call.CalleeID)
+	if err != nil {
+		log.Printf("events: could not load a call to stop ringing: %v", err)
+		return
+	}
+	p.Ring(call.CalleeID, push.Message{CallID: v.ID, CallerName: v.PeerName, Cancelled: true})
 }
 
 func (s *Server) received(ctx context.Context, c *client, id auth.Identity, m inbound) {

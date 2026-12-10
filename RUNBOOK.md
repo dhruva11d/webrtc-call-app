@@ -216,6 +216,22 @@ powershell -ExecutionPolicy Bypass -File deploy\calls-tailnet.ps1
 5. Phone A: **Create account**, then **Create invite**, and send the code to phone B. Phone B: **Create account**, then **Enter code**.
 6. Keep the app open on both (nothing wakes a closed app until phase P5). Press the camera button next to a name, accept on the other phone, and allow camera and microphone.
 
+### 5.5 A call that rings a closed or locked phone (phase P5)
+1. The server needs `db\firebase-key.json`; at start it logs `push to closed apps through Firebase project ...`. Without the file it logs that it is off.
+2. Install the APK on both phones and sign in. Allow notifications when asked. If the contacts screen says calls cannot open full screen, tap **Allow**. On Xiaomi also turn on **Autostart** and, under the app's **Other permissions**, **Show on Lock screen** and **Display pop-up windows while running in the background**.
+3. On phone B swipe the app away and lock the phone. Phone A calls B. Expected: B's screen turns on with the call screen over the lock screen and the ringtone repeats. Accept: both see and hear each other.
+4. Again, but A cancels after 5 s: B stops ringing and shows "Missed call".
+5. With B unlocked and in another app, the call arrives as a banner that rings; tapping it opens the call screen.
+6. If nothing arrives: some makers stop an app swiped from recents and block its pushes until it is opened; check the battery setting for the app first.
+
+### 5.6 A call that survives the screen turning off (phase P5)
+1. Start a call between two phones. A "Call in progress" notification appears on each.
+2. On phone B press the power button, wait a minute and keep talking. Expected: both still hear each other.
+3. On phone B press Home and use another app. Expected: the same; tapping the notification returns to the call.
+4. Hang up. Expected: the notification and the camera indicator go away on both.
+5. During a call swipe the app away on phone B. Expected: B's camera indicator goes off and A's call ends within about 30 s.
+6. Last, leave both phones idle overnight with the app closed and call in the morning. Write down whether it rang, and after how long.
+
 ---
 
 ## 6. Logs and metrics

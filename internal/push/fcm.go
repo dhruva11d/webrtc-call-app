@@ -16,6 +16,7 @@ import (
 const (
 	messagingScope = "https://www.googleapis.com/auth/firebase.messaging"
 	fcmBase        = "https://fcm.googleapis.com"
+	missedTTL      = 24 * time.Hour
 )
 
 // FCM sends through Firebase Cloud Messaging (HTTP v1) with a service account key.
@@ -44,23 +45,25 @@ func NewFCM(key []byte) (*FCM, error) {
 }
 
 func (f *FCM) Send(ctx context.Context, token string, m Message) error {
-	left := time.Until(m.ExpiresAt)
-	if left <= 0 {
-		return errors.New("push: the call has already expired")
+	data := map[string]string{"call_id": m.CallID, "caller_name": m.CallerName}
+	var ttl time.Duration
+	if m.Cancelled {
+		// A missed call is still news to a phone that was switched off when it rang.
+		data["type"], ttl = "cancel_call", missedTTL
+	} else {
+		// The same as the ring: a push that arrives after the call is over is dropped by Google.
+		if ttl = time.Until(m.ExpiresAt); ttl <= 0 {
+			return errors.New("push: the call has already expired")
+		}
+		data["type"], data["expires_at"] = "incoming_call", m.ExpiresAt.UTC().Format(time.RFC3339)
 	}
 	body, err := json.Marshal(map[string]any{
 		"validate_only": f.ValidateOnly,
 		"message": map[string]any{
 			"token": token,
 			// Data only: the app decides what to show, and it must run even when it is closed.
-			"data": map[string]string{
-				"type":        "incoming_call",
-				"call_id":     m.CallID,
-				"caller_name": m.CallerName,
-				"expires_at":  m.ExpiresAt.UTC().Format(time.RFC3339),
-			},
-			// Time to live matches the ring: a push that arrives after the call is over is dropped by Google.
-			"android": map[string]any{"priority": "HIGH", "ttl": fmt.Sprintf("%ds", int(left.Seconds())+1)},
+			"data":    data,
+			"android": map[string]any{"priority": "HIGH", "ttl": fmt.Sprintf("%ds", int(ttl.Seconds())+1)},
 		},
 	})
 	if err != nil {

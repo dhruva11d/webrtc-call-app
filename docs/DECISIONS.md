@@ -63,3 +63,15 @@ Each record: what was decided, why, what it costs, and when to look again. The p
 **Why.** A phone whose app is closed has no socket, so only a push can wake it. A `notification` field would let Android show the message itself and skip the app, which must run to show the full-screen call screen. Sending even when a socket is open avoids trusting a socket that may be dead for up to 35 s; the app ignores a push for a call it already shows.
 **Cost.** Caller's display name and the call id pass through Google. A phone with the app open may get the same call twice (the app deduplicates by `call_id`, built in 5.3). A callee with no device and no socket still rings for 45 s before `missed`; `unavailable` is not built yet.
 **Revisit** if Firebase becomes unavailable (the interface lets another sender replace it), or before groups.
+
+## ADR 11: the incoming-call screen is the app's own call screen, shown over the lock screen (P5)
+**Decision.** No separate `IncomingCallActivity` and no Kotlin `FirebaseMessagingService`, unlike the drawing in `PRODUCT_DESIGN.md` section 10. The background push handler (Dart) posts a notification with a full-screen intent and a repeating ringtone; Android opens `MainActivity`, which shows itself over the lock screen only for that notification and only while there is a call. Kotlin does only what Dart cannot: lock-screen flags, the ringtone while the app is on screen, and the full-screen permission.
+**Why.** A native screen would need its own copy of the login, to decline, and of the call state. The Flutter screen already has both.
+**Cost.** From a closed app the screen appears only after Flutter has started (a second or two, longer in a debug build); the notification rings meanwhile.
+**Revisit** if the test phones are too slow to show the screen, or a native screen is needed for other reasons.
+
+## ADR 12: a foreground service keeps a call's camera and microphone alive (P5)
+**Decision.** `CallService` (Kotlin, types camera and microphone) runs while this phone has made or accepted a call, and shows "Call in progress". It holds no media: it only tells Android the call is running. It is never started for a ringing incoming call, and only while the app is on screen. Audio focus is left to `flutter_webrtc`, which takes it when the camera opens.
+**Why.** Without it Android may cut the camera and microphone once the screen is off or another app is in front, and it refuses to start such a service from the background.
+**Cost.** The camera keeps sending while you use another app; the notification and Android's camera indicator are the only signs. The notification has no hang-up button.
+**Revisit** if the camera should switch off when the app leaves the screen, as some calling apps do.

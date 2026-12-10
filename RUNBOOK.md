@@ -33,7 +33,8 @@ webrtc-call-app/
     netem/              loss and rate limit for experiments (/simulcast-impair)
   web/                  simulcast.html (publish), simulcast-view.html (watch one), simulcast-grid.html (watch all)
   tools/gate/           Node scripts: end-to-end checks, call watcher, estimator lab (see section 7)
-  deploy/               tailnet.ps1 (run for phones over Tailscale); Caddyfile, setup.sh, sfu.service, build.ps1 (public VM, never run)
+  deploy/               calls-tailnet.ps1 (server on this PC, phones over Tailscale); cloud/ (server on an Oracle VM, section 5b)
+                        tailnet.ps1, Caddyfile, setup.sh, sfu.service, build.ps1 belong to the old lab server
   monitoring/           Prometheus and Grafana containers
   docs/ARCHITECTURE.md  code map, execution flow, diagrams
 ```
@@ -232,7 +233,66 @@ powershell -ExecutionPolicy Bypass -File deploy\calls-tailnet.ps1
 5. During a call swipe the app away on phone B. Expected: B's camera indicator goes off and A's call ends within about 30 s.
 6. Last, leave both phones idle overnight with the app closed and call in the morning. Write down whether it rang, and after how long.
 
+### 5.7 Restarting the server during a call (phase P6)
+1. Start a call between two phones. In the server window press Ctrl+C, wait 5 seconds, run `deploy\calls-tailnet.ps1` again.
+2. Expected: sound and picture stop, then come back on both phones within about 30 s, without tapping anything. The server logs that 1 call was running when it stopped.
+3. Start another call, stop the server, swipe the app away on both phones, then start the server. Expected: about 30 s later you can call again; nobody is shown as busy.
+4. While a call is still ringing, restart the server. Expected: it can still be accepted, or it ends as missed after its 45 s.
+
 ---
+
+## 5b. Server in the cloud (Oracle Always Free)
+
+Aim: the phones reach the server from any network, with the laptop off and without Tailscale.
+
+**1. Create the VM** at https://cloud.oracle.com/ : Compute, Instances, Create instance ([guide](https://docs.oracle.com/en-us/iaas/Content/Compute/Tasks/launchinginstance.htm)).
+- Image: Canonical Ubuntu 24.04. Shape: Ampere `VM.Standard.A1.Flex`, 1 OCPU, 6 GB.
+- Networking: create a new VCN and a public subnet, assign a public IPv4 address.
+- SSH keys: generate a key pair and **download the private key**; save it as `C:\keys\oracle.key`.
+- "Out of capacity": try another availability domain or later, or use `VM.Standard.E2.1.Micro` and add `-Arch amd64` in step 5.
+
+**2. Keep the address**: Networking, Reserved public IPs, reserve one, and give it to the instance's VNIC in place of the temporary one ([guide](https://docs.oracle.com/en-us/iaas/Content/Network/Tasks/reserved-public-ip-create.htm), [public IPs](https://docs.oracle.com/en-us/iaas/Content/Network/Tasks/managingpublicIPs.htm)).
+
+**3. Open the cloud firewall**: instance, its subnet, Default Security List, Add Ingress Rules ([guide](https://docs.oracle.com/en-us/iaas/Content/Network/Concepts/update-securitylist.htm)). Source `0.0.0.0/0`, stateless off:
+
+| Protocol | Destination port | For |
+| --- | --- | --- |
+| TCP | 80 | certificate check |
+| TCP | 443 | accounts, calls, signalling |
+| UDP | 50000-50100 | sound and video |
+
+**4. Get a name** at https://www.duckdns.org/ : sign in, add a subdomain, put the reserved IP in "current ip", press update ip.
+
+**5. Install** (PowerShell, in `D:\webrtc-call-app`; replace the capitals):
+
+```powershell
+icacls C:\keys\oracle.key /inheritance:r /grant:r "$($env:USERNAME):(R)"
+ssh -i C:\keys\oracle.key ubuntu@YOUR_IP "uname -m"
+.\deploy\cloud\deploy.ps1 -Server ubuntu@YOUR_IP -Domain YOURNAME.duckdns.org -Key C:\keys\oracle.key
+```
+
+Answer `yes` to the first SSH question. `uname -m` prints `aarch64` for Ampere. Expected last line: `Server: https://YOURNAME.duckdns.org`.
+
+**6. Check**: open `https://YOURNAME.duckdns.org/v1/connections` on a phone with mobile data. Expected: a "not signed in" error with a valid padlock.
+
+**7. Build the app** (in the app folder) and install `dist\call-cloud.apk` on both phones:
+
+```powershell
+.\build-apk.ps1 -Server https://YOURNAME.duckdns.org
+```
+
+**8. Test** with Tailscale **off**, one phone on mobile data and one on Wi-Fi. The cloud database is new: register both people again and share a new invite code.
+
+Later: run step 5 again to ship a new version (secrets and data are kept). Logs: `ssh -i C:\keys\oracle.key ubuntu@YOUR_IP "sudo journalctl -u call-app -n 50 --no-pager"`.
+
+| Problem | Look at |
+| --- | --- |
+| SSH times out | wrong IP, or the instance has no public address (step 2) |
+| Step 6 does not load | ingress rules 80 and 443 (step 3); DuckDNS shows the right IP |
+| Certificate error | `sudo journalctl -u caddy -n 50 --no-pager` on the VM |
+| Call connects, no picture or sound | the UDP rule (step 3) |
+
+Oracle may reclaim an Always Free VM that stays idle for 7 days ([rule](https://docs.oracle.com/en-us/iaas/Content/FreeTier/freetier_topic-Always_Free_Resources.htm)): a small call server will count as idle. The free Ampere allowance also changed in 2026, so check that page before choosing a bigger shape.
 
 ## 6. Logs and metrics
 

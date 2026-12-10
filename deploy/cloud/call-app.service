@@ -1,0 +1,23 @@
+[Unit]
+Description=Call server (accounts, calls and media)
+After=network-online.target postgresql.service
+Wants=network-online.target
+
+[Service]
+User=callapp
+# The program looks for db/firebase-key.json below this folder.
+WorkingDirectory=/opt/call-app
+EnvironmentFile=/etc/call-app.env
+EnvironmentFile=/etc/call-app.net
+# HTTP listens on loopback only: Caddy adds HTTPS in front. Media is UDP and reaches the program directly.
+ExecStart=/opt/call-app/api -addr 127.0.0.1:8099 -sfu-url https://${DOMAIN} -udp-port 50000 -viewer-udp-ports 50001-50100 -public-ip ${PUBLIC_IP} -log-dir /var/lib/call-app/calllogs
+StateDirectory=call-app
+Restart=always
+RestartSec=3
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target

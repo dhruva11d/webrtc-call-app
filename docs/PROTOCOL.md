@@ -132,6 +132,8 @@ What follows is the normal state machine: both present makes the call `active` (
 
 Because the SFU is the witness, a phone's own `media.state` is only answered with the call's real state and changes nothing while the media server is in this process; the message stays for older clients and for a setup without the embedded SFU. When a call ends, however it ends (hang-up, decline, cancel, missed, failed, dropped), its media room is closed: every connection in it is closed and the room is forgotten.
 
+**After a server restart** (P6). The media server is part of the server process, so each answered call that was running comes back with a new media room: `active` and `reconnecting` become `reconnecting` (30 s to come back), `connecting` stays `connecting` with a fresh 20 s. A phone that reconnects asks for a ticket (`call.media`), sees a new room and joins it. A call nobody returns to is ended by the sweeper.
+
 ## 9. Push for an incoming call (P5)
 Sent by the server to the callee's phone through Firebase when a call starts ringing, once per call. It is a data message, priority HIGH, with a time to live equal to the time left in the ring:
 

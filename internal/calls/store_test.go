@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -727,5 +728,60 @@ func TestOpenAndGetShowACallOnlyToItsPeople(t *testing.T) {
 	}
 	if v, err := s.Get(ctx, c.ID, ravi); err != nil || label(v.Call) != "ended/missed" || v.Deadline != nil {
 		t.Fatalf("Get must say how it ended: %+v %v", v, err)
+	}
+}
+
+func TestAfterARestartARunningCallMustBeJoinedAgainOrItEnds(t *testing.T) {
+	s, pool := setup(t)
+	ctx := context.Background()
+	a, b := pair(t, pool, "ann", "ben")
+	c, d := pair(t, pool, "cat", "dan")
+	e, f := pair(t, pool, "eve", "fay")
+	g, h := pair(t, pool, "gus", "hal")
+	active := live(t, s, a, b)
+	connecting := answered(t, s, c, d)
+	ringing := start(t, s, e, f)
+	waiting := live(t, s, g, h)
+	if _, err := s.MediaState(ctx, waiting.ID, g, MediaLost); err != nil {
+		t.Fatal(err)
+	}
+	overdue(t, pool, waiting.ID) // its time to come back ran out while the server was down
+
+	n, err := s.RecoverAfterRestart(ctx)
+	if err != nil || n != 3 {
+		t.Fatalf("three calls had media: %d %v", n, err)
+	}
+	if ended, err := s.ExpireDue(ctx); err != nil || len(ended) != 0 {
+		t.Fatalf("nobody had a chance to come back yet: %v %v", ended, err)
+	}
+	for call, want := range map[string]string{active.ID: "reconnecting/", waiting.ID: "reconnecting/", connecting.ID: "connecting/", ringing.ID: "ringing/"} {
+		if got := stored(t, pool, call); got != want {
+			t.Errorf("got %s, want %s", got, want)
+		}
+	}
+	after, err := s.Get(ctx, active.ID, a)
+	if err != nil || after.MediaRoom == active.MediaRoom {
+		t.Fatalf("a phone must see a new room, or it keeps its dead connection: %v %q", err, after.MediaRoom)
+	}
+
+	// One phone back is not enough: what both reported before the restart no longer counts.
+	if got, err := s.MediaByRoom(ctx, after.MediaRoom, strings.ReplaceAll(a, "-", ""), true); err != nil || got.State != StateReconnecting {
+		t.Fatalf("one of two: %+v %v", got, err)
+	}
+	if got, err := s.MediaByRoom(ctx, after.MediaRoom, strings.ReplaceAll(b, "-", ""), true); err != nil || got.State != StateActive {
+		t.Fatalf("both back: %+v %v", got, err)
+	}
+
+	// The other calls never come back: no ghost call remains.
+	overdue(t, pool, waiting.ID)
+	overdue(t, pool, connecting.ID)
+	if _, err := s.ExpireDue(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if got := stored(t, pool, waiting.ID); got != "ended/dropped" {
+		t.Fatalf("got %s", got)
+	}
+	if got := stored(t, pool, connecting.ID); got != "ended/failed" {
+		t.Fatalf("got %s", got)
 	}
 }

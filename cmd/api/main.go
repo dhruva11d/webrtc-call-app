@@ -7,6 +7,7 @@ import (
 	"context"
 	"flag"
 	"log"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
@@ -100,6 +101,21 @@ func main() {
 	}
 	events.Routes(mux, callEvents, service.Require)
 
+	// The address is taken before calls are touched: a second server started by mistake stops here.
+	listener, err := net.Listen("tcp", *addr)
+	if err != nil {
+		log.Fatal(err)
+	}
+	if rooms != nil {
+		n, err := store.RecoverAfterRestart(ctx)
+		if err != nil {
+			log.Fatal(err)
+		}
+		if n > 0 {
+			log.Printf("api: %d call(s) were running when the server stopped: phones must join again", n)
+		}
+	}
+
 	// The sweeper has its own context: the startup one ends after a minute.
 	go (&events.Sweeper{Calls: store, Notify: hub, Rooms: rooms, Push: callEvents.Push}).Run(stop)
 
@@ -117,7 +133,7 @@ func main() {
 		server.Shutdown(shutdown)
 	}()
 	log.Printf("api: listening on http://%s", *addr)
-	if err := server.ListenAndServe(); err != http.ErrServerClosed {
+	if err := server.Serve(listener); err != http.ErrServerClosed {
 		log.Fatal(err)
 	}
 }

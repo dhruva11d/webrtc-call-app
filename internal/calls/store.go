@@ -378,6 +378,27 @@ func (s *Store) setState(ctx context.Context, tx pgx.Tx, callID, state, event, a
 	return addEvent(ctx, tx, callID, event, actor)
 }
 
+// RecoverAfterRestart is run once, before the server takes requests. The media server is part of this
+// process, so after a restart no call has any media and nothing would ever report that. Each answered call
+// gets a new media room, which makes a phone join again instead of keeping its dead connection, and a
+// fresh deadline, so that a call nobody comes back to is ended by the sweeper.
+func (s *Store) RecoverAfterRestart(ctx context.Context) (int64, error) {
+	tag, err := s.pool.Exec(ctx, `
+		WITH moved AS (
+			UPDATE calls SET media_room = replace(gen_random_uuid()::text, '-', ''),
+				state = CASE state WHEN 'connecting' THEN 'connecting' ELSE 'reconnecting' END,
+				state_deadline = now() + CASE state WHEN 'connecting' THEN $1::bigint ELSE $2::bigint END * interval '1 microsecond'
+			WHERE state IN ('connecting', 'active', 'reconnecting')
+			RETURNING id),
+		people AS (UPDATE call_participants p SET media_state = 'lost' FROM moved WHERE p.call_id = moved.id)
+		INSERT INTO call_events (call_id, kind) SELECT id, 'reconnecting' FROM moved`,
+		s.Timers.Connect.Microseconds(), s.Timers.Reconnect.Microseconds())
+	if err != nil {
+		return 0, err
+	}
+	return tag.RowsAffected(), nil
+}
+
 // ExpireDue ends every call whose deadline has passed and returns them, so the people in them can be told.
 // It is safe to run at any time and from several processes, and a restarted server runs it first.
 func (s *Store) ExpireDue(ctx context.Context) ([]Call, error) {

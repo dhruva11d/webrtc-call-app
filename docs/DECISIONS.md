@@ -75,3 +75,15 @@ Each record: what was decided, why, what it costs, and when to look again. The p
 **Why.** Without it Android may cut the camera and microphone once the screen is off or another app is in front, and it refuses to start such a service from the background.
 **Cost.** The camera keeps sending while you use another app; the notification and Android's camera indicator are the only signs. The notification has no hang-up button.
 **Revisit** if the camera should switch off when the app leaves the screen, as some calling apps do.
+
+## ADR 13: after a restart every running call must join a new media room (P6)
+**Decision.** At start, before taking requests, `cmd/api` moves each answered, unfinished call to a new `media_room` with a fresh deadline (`calls.Store.RecoverAfterRestart`).
+**Why.** The SFU lives in the same process and forgets every connection. Without this an `active` call has no deadline and nothing reports its media gone, so both people stay busy for ever. A new room makes a phone drop a connection that looks healthy but leads nowhere, with no change to the app.
+**Cost.** A call is silent for the length of the restart plus a few seconds. A second server on another address, sharing the database, would disturb the first one's calls; v1 runs one server.
+**Revisit** if the SFU moves to its own process: calls then survive an API restart.
+
+## ADR 14: the server can run on a free Oracle Cloud VM behind HTTPS
+**Decision.** (2026-12-10) `deploy/cloud/` installs `cmd/api`, PostgreSQL and Caddy on one Ubuntu VM. HTTP stays on loopback and Caddy adds HTTPS for a free domain name. Media goes straight to the program: UDP 50000 for senders, 50001-50100 for viewers, with the VM's public address in `-public-ip`. This replaces the "Tailscale only" decision (D9) for this server; the laptop setup still works.
+**Why.** Calls no longer need the laptop to be on, or Tailscale on the phones.
+**Cost.** The server is on the public internet: anyone who finds the name can register (they still cannot call anyone without an invite code). There is still no TURN, so a network that blocks UDP cannot make a call. Oracle may reclaim an idle free VM, and there are no database backups.
+**Revisit** before giving the address to anyone you do not know: close registration, add backups, consider TURN.

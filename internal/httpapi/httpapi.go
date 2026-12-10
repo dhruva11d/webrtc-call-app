@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"net"
 	"net/http"
+	"strings"
 	"sync"
 	"time"
 )
@@ -37,14 +38,26 @@ func (l *Limiter) Allow(key string) bool {
 	return l.count[key] <= l.max
 }
 
+// clientIP is who a request is limited by. A proxy on this machine appends the real address to
+// X-Forwarded-For; only that last entry is believed, because a caller can write the header too.
+func clientIP(r *http.Request) string {
+	host, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err != nil {
+		host = r.RemoteAddr
+	}
+	if ip := net.ParseIP(host); ip != nil && ip.IsLoopback() {
+		forwarded := strings.Split(strings.Join(r.Header.Values("X-Forwarded-For"), ","), ",")
+		if client := net.ParseIP(strings.TrimSpace(forwarded[len(forwarded)-1])); client != nil {
+			return client.String()
+		}
+	}
+	return host
+}
+
 // Limited answers 429 once the caller's address has used up the limiter.
 func Limited(l *Limiter, next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		host, _, err := net.SplitHostPort(r.RemoteAddr)
-		if err != nil {
-			host = r.RemoteAddr
-		}
-		if !l.Allow(host) {
+		if !l.Allow(clientIP(r)) {
 			Fail(w, http.StatusTooManyRequests, "rate_limited", "too many attempts, wait a minute")
 			return
 		}

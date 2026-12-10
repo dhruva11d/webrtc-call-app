@@ -1,0 +1,5 @@
+# setup.sh replaces CALL_DOMAIN. Caddy gets and renews the certificate by itself, and sets
+# X-Forwarded-For, which the server uses to limit each person separately.
+CALL_DOMAIN {
+	reverse_proxy 127.0.0.1:8099
+}

@@ -24,9 +24,9 @@ while `node quality/validate.js` shows an error (`CLAUDE.md` rule 1).
 ### Data and store (`internal/calls`)
 | Id | Test | Level | Gate |
 |---|---|---|---|
-| T-DATA-01 | Apply `0001`, `0002` with rows, then `0003`; old rows still satisfy every constraint | store | G1 |
-| T-DATA-02 | A call inserted "the old way" (no host, no status) gets the defaults | store | G1 |
-| T-DATA-03 | 20 goroutines join a call with 1 free seat: exactly one wins, the rest get `call_full` | store | G1 |
+| T-DATA-01 | Apply `0001`, `0002` with rows, then `0003`; old rows still satisfy every constraint | store | G1 (**green**: `TestOldRowsSurviveTheGroupMigration`) |
+| T-DATA-02 | A call inserted "the old way" (no host, no status) gets the defaults | store | G1 (**green**: `TestTheOldWayOfInsertingStillWorks`) |
+| T-DATA-03 | 20 goroutines join a call with 1 free seat: exactly one wins, the rest get `call_full` | store | G1 (**green**: `TestTwentyPeopleForOnePlaceOneWins`; break check `TestTheRaceTestFailsWithoutTheLock`: without the lock 20 of 20 got in) |
 | T-STORE-01 | start group, accept, decline, miss, cancel: the participant state table in `07` section 1, every row | store | G1 |
 | T-STORE-02 | invite on a direct call turns it into a group without touching the first two people | store | G1 |
 | T-STORE-03 | busy: a person in a call cannot be invited, joined or rung (all paths) | store | G1 |

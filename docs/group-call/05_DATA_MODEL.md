@@ -12,7 +12,7 @@ renames, so the previous program version still runs on the new schema (rollback 
 - Seats (0 to 9) are given to every participant when they join, for both kinds of call.
 - The join link has **no table**: its token is derived from the call id and `link_version` (ADR 18).
 
-## 2. Migration 0003 (draft, to be reviewed before it is applied; applied migrations are never edited)
+## 2. Migration 0003 (**applied in the code on 2026-12-15 as `internal/db/migrations/0003_group_calls.sql`; from the first deploy it is never edited**)
 
 ```sql
 -- calls: what kind, who hosts, how many may be in, the link switch, the snapshot version, the alone timer
@@ -82,7 +82,11 @@ CREATE TRIGGER participant_capacity BEFORE INSERT ON call_participants
     FOR EACH ROW EXECUTE FUNCTION participant_capacity();
 ```
 
-Notes for review:
+Notes for review (the draft was applied unchanged; tests in `internal/db/group_migration_test.go`):
+- **Open question for the owner:** `calls.initiator_id` is `ON DELETE CASCADE` (from `0001`). After a host handover the person who started the call may
+  delete their account later, and that deletes the whole call row, so **everyone else's history of that group call disappears**. For 1:1 calls this
+  was already the rule. Options: keep it (simple, privacy-friendly), or add a later migration that makes it `SET NULL` for group calls. Not changed.
+- The capacity trigger refuses with the message `call_full` (SQLSTATE `P0001`); the store must map exactly that to the protocol error.
 - `status` default `joined` is harmless for direct calls (not read). New code always writes `status` explicitly.
 - Ringing invitees are **open** rows (`left_at IS NULL`), so they count toward the maximum and make the person
   busy, exactly as a ringing callee does today. A declined or missed invite sets `left_at` (the existing way).

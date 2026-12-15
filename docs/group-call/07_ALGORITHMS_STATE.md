@@ -22,14 +22,14 @@ vectors, so it can be built test-first. Behaviour words come from `../MEETING_US
 | `joined` | `removed` | `call.remove` | `left_at`, block row, media closed, `call.removed` |
 | `joined` | `dropped` | sweeper: `lost_at` older than 30 s | `left_at`, seat freed, host handover if host |
 
-Final states never change. A person who left may join again by link or invite (new row, new seat) unless blocked.
+Final states never change. A person who left may join again by link or invite (the same row is reopened with a new seat, see `05`) unless blocked.
 
 **Call states for a group call:** `ringing` (host inside, nobody else joined yet; deadline = last invite deadline),
 `active` (two or more joined at some time), `ended`. A call goes `ringing -> active` when a second person joins.
 `reconnecting` and `connecting` are not used (a person's trouble is on their row). Ending: last person leaves or is
 dropped; alone timer (section 8); host ends for all (`host_ended`); 8 hours; sweeper.
 
-**Direct calls** keep the 1:1 machine unchanged. The upgrade `invite` on a direct call sets `kind = 'group'`.
+**Direct calls** keep the 1:1 machine unchanged. The upgrade `invite` on a direct call sets `kind = 'group'`, only while the 1:1 call is `active` (a ringing or connecting call has no group state to map to; the invite is refused `bad_request`), and only if the invitee is really rung: a busy answer leaves the call a 1:1 call.
 
 ## 2. Host rules
 1. The host is the person who made the first call (`initiator_id`).

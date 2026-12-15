@@ -40,7 +40,8 @@ Open: G0-f on a real network, a third phone model, battery on an unplugged phone
 **G1 status (2026-12-15):** item 1 (migration `0003` and its tests) is done: `0003_group_calls.sql` as drafted in `05`, T-DATA-01, 02, 03 green with a break check, the 1:1 packages (`calls`, `auth`, `events`) green on the new schema.
 Item 2 (store: start group) is done: `Store.StartGroup` in `internal/calls/group.go`; the 1:1 sweeper and restart recovery now skip group calls (`kind = 'direct'`); 11 new tests plus break checks (no `ON CONFLICT`, no id order, no `kind` guard).
 Item 3 (accept and decline) is done: `AcceptGroup` and `DeclineGroup` in `internal/calls/group.go`; the 1:1 `transition` now has `kind = 'direct'`.
-Next: item 4 (invite and upgrade), then 5 to 14 of section 4.
+Item 4 (invite and upgrade) is done: `Store.Invite` in `internal/calls/group.go`, migration `0004_reopen_rules.sql` (a reopen obeys the limit), `group_invite_test.go`. Carried to later items: the block list is not read by invite yet (G6, AC-12-4: a host's add lifts a block); admission cap on invite (item 7); `update_required` (item 11); rate limit 10 per minute and the message and error mapping `ErrCallFull` to `call_full`, `ErrInvalid` to `bad_request` (item 9); a person in an upgraded call gets no answer from `Open` or `Get` until the snapshot (item 10).
+Next: item 5 (leave, drop, host handover), then 6 to 14 of section 4.
 
 *Size is **focused working days with AI help, plus or minus 40%**. It is the least certain number in this plan. About
 69 to 87 days in total with end-to-end encryption and the TCP path (75 to 95 if TURN over TLS on 443 is also built); at part-time pace that is roughly 14 to 18 calendar weeks. Before ADR 22 and 23 it was 52 to 66. G0 exists to shrink the

@@ -28,15 +28,15 @@ while `node quality/validate.js` shows an error (`CLAUDE.md` rule 1).
 | T-DATA-02 | A call inserted "the old way" (no host, no status) gets the defaults | store | G1 (**green**: `TestTheOldWayOfInsertingStillWorks`) |
 | T-DATA-03 | 20 goroutines join a call with 1 free seat: exactly one wins, the rest get `call_full` | store | G1 (**green**: `TestTwentyPeopleForOnePlaceOneWins`; break check `TestTheRaceTestFailsWithoutTheLock`: without the lock 20 of 20 got in) |
 | T-STORE-01 | start group, accept, decline, miss, cancel: the participant state table in `07` section 1, every row | store | G1 (**start, accept, decline and late-answer rows green** in `group_start_test.go` and `group_answer_test.go`; miss by the sweeper and cancel come with item 8) |
-| T-STORE-02 | invite on a direct call turns it into a group without touching the first two people | store | G1 |
-| T-STORE-03 | busy: a person in a call cannot be invited, joined or rung (all paths) | store | G1 (**start path green**: busy invitee reported and not rung, all busy ends as busy, busy host refused, two hosts racing for one person ring it once, a crossing 1:1 call never deadlocks) |
+| T-STORE-02 | invite on a direct call turns it into a group without touching the first two people | store | G1 (**green** in `group_invite_test.go`; the media half is G2) |
+| T-STORE-03 | busy: a person in a call cannot be invited, joined or rung (all paths) | store | G1 (**start and invite paths green**: busy invitee reported and not rung, invite of a busy person, re-invite of a person busy elsewhere, two calls inviting one person, all busy ends as busy, busy host refused, two hosts racing for one person ring it once, a crossing 1:1 call never deadlocks) |
 | T-STORE-04 | host leave and drop: handover to the oldest joined; random sequence of 1,000 joins, leaves, drops keeps I1 to I10 | property | G1 |
 | T-STORE-05 | remove: block row, left_at, no return by link, invite, or add; add by host lifts the block | store | G6 |
 | T-STORE-06 | seat: lowest free, reused after leave, never two people in a seat | property | G1 |
 | T-STORE-07 | sweeper: invite timeout, 30 s media lost, alone 30 s and 60 s, 8 hours | store with a fake clock | G1 |
 | T-STORE-08 | `RecoverAfterRestart` for a group: all media lost, deadlines set, return and drop paths | store | G2 |
 | T-STORE-09 | admission: cap respected across calls under concurrent starts | store | G1 |
-| T-STORE-10 | `participants_version` rises exactly once per change | store | G1 (**start, accept, decline, late answer green**; the rest come with items 4 to 8) |
+| T-STORE-10 | `participants_version` rises exactly once per change | store | G1 (**start, accept, decline, late answer, invite and upgrade green**; the rest come with items 5 to 8) |
 | T-STORE-11 | deleting an account that is in a call is refused `in_call`; after the call it works | store | G1 |
 
 ### Algorithms
@@ -84,7 +84,7 @@ while `node quality/validate.js` shows an error (`CLAUDE.md` rule 1).
 | T-SEC-02 | a ticket cannot publish as another name or join another room | G2 |
 | T-SEC-03 | link strength and constant-time check; 128-bit | G6 |
 | T-SEC-04 | all rate limits trigger at their number and recover | G6 |
-| T-SEC-05 | `not_connected` before busy for invites; identical answers for unknown and unconnected | G1 (**start path green**; the invite path comes with item 4) |
+| T-SEC-05 | `not_connected` before busy for invites; identical answers for unknown and unconnected | G1 (**start and invite paths green**) |
 | T-SEC-06 | no token, link or push token in any log line during a full scripted call (grep the captured log) | G7 |
 | T-SEC-07 | every host action leaves a `call_events` row with the actor | G6 |
 | T-SEC-08 | no message about a call goes to a non-participant, a left person or a removed person | G6 |

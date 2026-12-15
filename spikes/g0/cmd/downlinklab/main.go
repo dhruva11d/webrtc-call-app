@@ -13,9 +13,11 @@ import (
 	"flag"
 	"fmt"
 	"log"
+	"maps"
 	"net"
 	"net/http"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -569,7 +571,11 @@ func (l *lab) handleStats(w http.ResponseWriter, _ *http.Request) {
 		for rid, st := range p.layers {
 			layers[rid] = layerOut{st.packets, st.media, st.bytes, st.keyframes, time.Since(st.lastAt).Milliseconds(), st.keyMs, append([]string(nil), st.heads...)}
 		}
-		pubs[strconv.Itoa(idx)] = map[string]any{"layers": layers, "audio": p.audio}
+		// the encoder runs after the unlock: a plain struct copy would still share the PTs map and Samples slice with the writer
+		audio := p.audio
+		audio.PTs = maps.Clone(p.audio.PTs)
+		audio.Samples = slices.Clone(p.audio.Samples)
+		pubs[strconv.Itoa(idx)] = map[string]any{"layers": layers, "audio": audio}
 		p.mu.Unlock()
 	}
 	slots := []map[string]any{}
@@ -602,6 +608,8 @@ func main() {
 	mux.HandleFunc("/phone/next", hub.handleNext)
 	mux.HandleFunc("/phone/report", hub.handleReport)
 	mux.HandleFunc("/phone/reports", hub.handleReports)
+	mux.HandleFunc("/phone/mark", hub.handleMark)
+	mux.HandleFunc("/phone/marks", hub.handleMarks)
 	mux.HandleFunc("/e2ee.js", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/javascript")
 		w.Header().Set("Cache-Control", "no-store")

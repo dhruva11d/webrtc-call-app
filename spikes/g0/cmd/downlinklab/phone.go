@@ -11,6 +11,7 @@ import (
 	"io"
 	"net/http"
 	"sync"
+	"time"
 
 	"github.com/pion/rtp/codecs"
 )
@@ -19,6 +20,41 @@ type phoneHub struct {
 	mu      sync.Mutex
 	next    json.RawMessage
 	reports []json.RawMessage
+	marks   []phoneMark
+}
+
+// phoneMark is a moment the phone reports just before and after an action (a layer turned off or on), in this PC's clock,
+// so it can be compared with the lab's own packet counts and with the viewer page.
+type phoneMark struct {
+	Name string `json:"name"`
+	AtMs int64  `json:"atMs"`
+}
+
+func (h *phoneHub) handleMark(w http.ResponseWriter, r *http.Request) {
+	name := r.URL.Query().Get("name")
+	if name == "" || len(name) > 64 {
+		http.Error(w, "name (up to 64 characters) is required", http.StatusBadRequest)
+		return
+	}
+	h.mu.Lock()
+	h.marks = append(h.marks, phoneMark{Name: name, AtMs: time.Now().UnixMilli()})
+	if len(h.marks) > 200 {
+		h.marks = h.marks[1:]
+	}
+	h.mu.Unlock()
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (h *phoneHub) handleMarks(w http.ResponseWriter, r *http.Request) {
+	h.mu.Lock()
+	out := append([]phoneMark{}, h.marks...)
+	if r.URL.Query().Get("clear") == "1" {
+		h.marks = nil
+	}
+	h.mu.Unlock()
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "no-store")
+	json.NewEncoder(w).Encode(out)
 }
 
 func readJSON(w http.ResponseWriter, r *http.Request) (json.RawMessage, bool) {

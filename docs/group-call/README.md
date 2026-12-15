@@ -94,7 +94,7 @@ Two kinds of items: choices I made for you (change them now, cheaply) and facts 
 | 3 | A link joins people straight in, no waiting room; the host can switch it off or replace it | `01` O-2: a link is valid until the call ends | you |
 | 4 | When the host leaves, the person present longest becomes host | `07` section 2 | you |
 | 5 | Server-wide cap of 30 people at once | `01` O-1; a guess from one 1:1 measurement | the load test (G7) |
-| 6 | One downlink with 10 slots is possible with Pion and `flutter_webrtc` | the central design bet (ADR 16) | the G0 proof; if it fails, groups are limited to 6 people |
+| 6 | One downlink with 10 slots is possible with Pion and `flutter_webrtc` | the central design bet (ADR 16) | the G0 proof; if it fails, groups are limited to 6 people. **Proven on the server, in Chrome and on one phone (2026-12-15): 9 pictures at once, `mid` order, layers on and off; a second phone and a release build are still open** |
 | 7 | All people shows up to 6 videos at the small size | `01` O-4 | measured on a real phone (G5) |
 | 8 | A person with no display name is shown by username | `01` O-3 | you |
 | 9 | The effort estimate: about 69 to 87 focused days (75 to 95 if TURN on port 443 is built), plus or minus 40%. It was 52 to 66 before end-to-end encryption and the TCP path | `12` section 2 | G0 shrinks the biggest uncertainty |

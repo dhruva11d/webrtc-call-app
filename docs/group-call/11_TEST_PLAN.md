@@ -48,6 +48,7 @@ while `node quality/validate.js` shows an error (`CLAUDE.md` rule 1).
 | T-LAY-01 | layout vectors L1 to L10, in Go-free form: Dart and TypeScript read the same JSON | unit x2 | G4, G5 |
 | T-LAY-02 | property tests: at most 3 visible; no duplicates; visible plus overflow equals everybody; pinned first; no needless moves; recent speaker never replaced; the camera is not an input | property x2 | G4, G5 |
 | T-LAY-03 | a main tile frozen over 3 s on a normal line is reported by the stats reader | unit | G7 |
+| T-LAY-04 | widget test: a tile built before its stream was attached draws the video after `srcObject` is set (the plugin's view reads `renderVideo` only when built; G0-b phone, P69); a screenshot of 3 tiles on a device shows 3 different people | widget, device | G5 |
 | T-ALLOC-01 | the allocator table in `07` section 5 | unit | G3 |
 | T-ALLOC-02 | no flapping: a noisy estimate does not change layers more than once per 10 s | unit | G3 |
 | T-ALLOC-03 | gating: `need` follows the largest layer wanted; drop delay 5 s; direct-call viewers count as needing all | unit | G3 |
@@ -73,6 +74,7 @@ while `node quality/validate.js` shows an error (`CLAUDE.md` rule 1).
 | T-MEDIA-06 | a forwarded packet carries none of the publisher's RTP header extensions; a viewer with 20 lines keeps receiving for 60 s | media | G2 |
 | T-MEDIA-07 | a packet without payload (padding) is neither forwarded nor counted as a live layer | media | G2, G3 |
 | T-MEDIA-08 | a seat or layer change shows the new picture within 1 s even right after the previous keyframe request: the server repeats the request every 300 ms until it arrives (G0-b: 0.4 s; asking once took 3 s); the stats line shows the wait | media | G3 |
+| T-MEDIA-09 | a layer the server asked to turn off may send nothing (phone) or only padding (Chrome) and is neither a fault nor live; the same silence on a layer that should be on is a fault; a layer switched on shows a picture within 1 s | media | G3 |
 | T-AUD-01 | silence suppression with redundant audio: sensible stats, no cut speech in a 30 s recording test | media | G0, G7 |
 
 ### Security

@@ -100,7 +100,8 @@ is pinned. This replaces `/simulcast-select`. It travels on the HTTP media endpo
 ## 6. Layer gating: do not send what nobody sees (ADR 16)
 The server computes, for each publisher, the largest layer any viewer wants now (`need`). It tells the publisher
 `media.layers {need: ["q","h"]}` (`06`). The publisher switches off the other layers (`RTCRtpSender.setParameters`
-`active: false`). It takes about 1 s to follow a change; a keyframe is requested when a layer is switched on again.
+`active: false`). It takes about 1 s to follow a change; a keyframe is requested when a layer is switched on again. (Phone, G0-b: `setParameters` returned in under 125 ms, an off layer sent no packet at all, and a layer
+switched on sent a key frame by itself 0.1 to 0.25 s later. Chrome pads an off layer instead of going silent, so the server follows its own `media.layers` messages, not the packets: T-MEDIA-09.)
 Effects: the browser upload you saw collapse is smaller, and the server input falls by about 55% (`03`).
 This is also what makes the "browser sends only the small picture" case a normal, handled state instead of a stall.
 

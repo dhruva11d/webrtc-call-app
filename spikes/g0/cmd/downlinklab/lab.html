@@ -31,6 +31,8 @@ pre { white-space: pre-wrap; }
   var FPS = Number(q.get('fps') || 15);
   // G0-e phone half: role=pubonly (the browser publishes, the phone views), role=viewonly&pub=N (the phone publishes as N, the browser views; use p=0)
   var ROLE = q.get('role') || 'both';
+  var VIEWER = ROLE === 'viewonly' || ROLE === 'layerview'; // a phone publishes, this page only looks
+  var LAYERRID = q.get('rid') || 'f'; // layerview: the layer the slot shows
   var VPUB = Number(q.get('pub') || 5);
   var result = { params: { P: P, SIM: SIM, MODE: MODE, DTX: DTX, RED: RED, W: W, H: H, FPS: FPS }, steps: {}, userAgent: navigator.userAgent };
   window.__result = result;
@@ -191,7 +193,7 @@ pre { white-space: pre-wrap; }
   // The server keeps publishers of earlier runs; a run with fewer people must not report their numbers as its own.
   async function liveStats() {
     var s = await getJSON('/stats');
-    Object.keys(s.pubs || {}).forEach(function (k) { if (ROLE === 'viewonly' ? Number(k) !== VPUB : Number(k) >= P) delete s.pubs[k]; });
+    Object.keys(s.pubs || {}).forEach(function (k) { if (VIEWER ? Number(k) !== VPUB : Number(k) >= P) delete s.pubs[k]; });
     return s;
   }
 
@@ -241,6 +243,8 @@ pre { white-space: pre-wrap; }
           { rid: 'h', scaleResolutionDownBy: 2, maxBitrate: 500000 },
           { rid: 'f', maxBitrate: 1500000 }
         ];
+        // phone grid tests never show the top layer: leaving it out saves a third of the encoding load on this PC
+        if (q.get('nof') === '1') init.sendEncodings.pop();
       }
       vt = pc.addTransceiver(stream.getVideoTracks()[0], init);
       only(vt, 'video', ['video/vp8']);
@@ -280,12 +284,12 @@ pre { white-space: pre-wrap; }
     await e2eeReady();
     for (var i = 0; i < P; i++) await startPublisher(i);
     var WANT = [];
-    if (ROLE === 'viewonly') WANT.push(VPUB);
+    if (VIEWER) WANT.push(VPUB);
     else for (var wi = 0; wi < P; wi++) WANT.push(wi);
     var phoneEnded = false;
     var up = await until(async function () {
       // the phone posts its report when its test ends: if that happens before its picture is up, stop waiting
-      if (ROLE === 'viewonly' && (await getJSON('/phone/reports')).length > reports0) { phoneEnded = true; return true; }
+      if (VIEWER && (await getJSON('/phone/reports')).length > reports0) { phoneEnded = true; return true; }
       var s = await getJSON('/stats');
       for (var ki = 0; ki < WANT.length; ki++) {
         var p = s.pubs[String(WANT[ki])];
@@ -296,7 +300,7 @@ pre { white-space: pre-wrap; }
         }
       }
       return true;
-    }, ROLE === 'viewonly' ? 120000 : 30000, 250);
+    }, VIEWER ? 120000 : 30000, 250);
     result.steps.publishersUp = up;
     say('publishers up: ' + JSON.stringify(up));
     if (phoneEnded) {
@@ -417,6 +421,22 @@ pre { white-space: pre-wrap; }
     say('downlink connected: ' + JSON.stringify(conn));
 
     for (var s = 0; s < P; s++) await fetch('/slot?slot=' + s + '&pub=' + s + '&rid=h', { method: 'POST' });
+
+    if (ROLE === 'layerview') {
+      // G0-b phone: look at one layer of the phone while it turns layers off and on. The timeline uses this PC's clock, like the lab's marks.
+      await fetch('/slot?slot=0&pub=' + VPUB + '&rid=' + LAYERRID, { method: 'POST' });
+      var lvl = [];
+      var lvEnd = Date.now() + HOLD * 1000;
+      while (Date.now() < lvEnd) {
+        var li = await slotInfo(0);
+        lvl.push([Date.now(), li.frames, li.w]);
+        await sleep(100);
+      }
+      result.steps.layerView = { pub: VPUB, rid: LAYERRID, hold: HOLD, timeline: lvl };
+      result.steps.e2ee = await collect();
+      window.__done = true;
+      return;
+    }
 
     if (ROLE === 'viewonly') {
       // the phone publishes as VPUB: no hue to check (a real camera); frames, sound, the three layers and the time to switch between them are what counts

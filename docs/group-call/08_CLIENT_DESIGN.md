@@ -71,9 +71,12 @@ in the Opus line, by the same SDP step that asks for audio NACK) and layer gatin
 
 **Downlink** (new): created once after `call.accepted`, with 10 audio and 10 video receive-only transceivers, created audio first and then video
 (so slot k is audio `mid` k and video `mid` 10+k); the answer comes from `POST /simulcast-down`. When a track arrives its `mid`, and its
-stream id `seatK`, give the seat. (Proven on the server (G0-a) and in Chrome 158 (G0-b): Chrome gives the lines `mid` 0 to 19 in creation order when it makes the offer, before any answer. The phone is still open. Limit each line to the codecs in use: offer 74 KB to 24 KB, answer 46 KB to 14 KB.)
+stream id `seatK`, give the seat. (Proven on the server (G0-a), in Chrome 158 (G0-b web) and on a phone (G0-b phone, `flutter_webrtc` 1.7.0): the offerer gives the lines `mid` 0 to 19 in creation order before any answer, and the track of audio `mid` k and of video `mid` 10+k carry the stream id `seatK`. Limit each line to the codecs in use: offer 74 KB to 24 KB in Chrome, 39 KB to 21 KB on the phone; answer 46 KB to 14 KB in Chrome, 27 KB to 15 KB on the phone.)
 `SlotRenderers` keeps **video renderers only for tiles on the screen** (at most 3 + 6, usually 3 to 4) and attaches
 or detaches them as the layout changes; audio tracks of all seats play through the device's audio output.
+**Every tile wraps its `RTCVideoView` in a `ValueListenableBuilder<RTCVideoValue>` on the renderer** (or is rebuilt after `srcObject` is set): the plugin's view reads `renderVideo` only when it is built, so a tile
+built before its stream was attached draws nothing, and all statistics look fine (found in G0-b phone, P69; test T-LAY-04). On the phone, 9 tiles at 480x270 decoded at 15 pictures/s each (debug build, software decoder,
+185 to 201% of one core); the real cost needs a release build (`reports/G0.md` section 1).
 
 **Reconnection.** If either connection fails: ask `call.media` for a new ticket, rebuild that connection only,
 rebuild the slot mapping from the latest snapshot. Tickets are renewed at 70% of their life (3.5 minutes) in the
@@ -84,7 +87,7 @@ background (AC-24-4).
 **What must be proven before this design is trusted (gate G0, see `12`):**
 1. The Pion server can answer an offer with 20 receive-only m-lines and send a different source to each.
 2. `flutter_webrtc` 1.7.0 can create that offer, map tracks by `mid`, and play 3 to 9 videos on a test phone.
-3. `RTCRtpSender.setParameters` can switch simulcast encodings on and off on the phone and in Chrome.
+3. `RTCRtpSender.setParameters` can switch simulcast encodings on and off on the phone and in Chrome. **Proven (G0-b phone):** off in 4 to 23 ms and on in 51 to 122 ms; an off layer sends **nothing** on the phone (Chrome sends padding); a layer coming on starts with a key frame, 109 to 239 ms later. **Each call must carry the layer's own `scaleResolutionDownBy` and `maxBitrate`** (`q` 4 and 150 kbit/s, `h` 2 and 500, `f` 1 and 1,500): with only `rid` and `active` the plugin sent its default scale 1.0 and `h` came back at full size.
 4. Opus silence suppression works with redundant audio (the receiver still reports sensible voice statistics).
 
 If any of these fails, the fallback is `04` section 4 option A with a limit of 6 people.

@@ -244,7 +244,7 @@ func (s *Store) transition(ctx context.Context, callID, userID string, apply fun
 		err := tx.QueryRow(ctx, `
 			SELECT c.state, p.role, coalesce(c.state_deadline <= now(), false)
 			FROM calls c JOIN call_participants p ON p.call_id = c.id AND p.user_id = $2
-			WHERE c.id = $1 FOR UPDATE OF c`, callID, userID).Scan(&me.state, &me.role, &overdue)
+			WHERE c.id = $1 AND c.kind = 'direct' FOR UPDATE OF c`, callID, userID).Scan(&me.state, &me.role, &overdue)
 		found = me.state
 		if errors.Is(err, pgx.ErrNoRows) {
 			return ErrNotFound
@@ -382,13 +382,14 @@ func (s *Store) setState(ctx context.Context, tx pgx.Tx, callID, state, event, a
 // process, so after a restart no call has any media and nothing would ever report that. Each answered call
 // gets a new media room, which makes a phone join again instead of keeping its dead connection, and a
 // fresh deadline, so that a call nobody comes back to is ended by the sweeper.
+// Group calls are left alone here until their own recovery exists (G2, T-STORE-08).
 func (s *Store) RecoverAfterRestart(ctx context.Context) (int64, error) {
 	tag, err := s.pool.Exec(ctx, `
 		WITH moved AS (
 			UPDATE calls SET media_room = replace(gen_random_uuid()::text, '-', ''),
 				state = CASE state WHEN 'connecting' THEN 'connecting' ELSE 'reconnecting' END,
 				state_deadline = now() + CASE state WHEN 'connecting' THEN $1::bigint ELSE $2::bigint END * interval '1 microsecond'
-			WHERE state IN ('connecting', 'active', 'reconnecting')
+			WHERE kind = 'direct' AND state IN ('connecting', 'active', 'reconnecting')
 			RETURNING id),
 		people AS (UPDATE call_participants p SET media_state = 'lost' FROM moved WHERE p.call_id = moved.id)
 		INSERT INTO call_events (call_id, kind) SELECT id, 'reconnecting' FROM moved`,
@@ -401,12 +402,13 @@ func (s *Store) RecoverAfterRestart(ctx context.Context) (int64, error) {
 
 // ExpireDue ends every call whose deadline has passed and returns them, so the people in them can be told.
 // It is safe to run at any time and from several processes, and a restarted server runs it first.
+// Group calls are not its business: they have no caller and callee, and their deadlines are per person (G1 item 8).
 func (s *Store) ExpireDue(ctx context.Context) ([]Call, error) {
 	rows, err := s.pool.Query(ctx, `
 		WITH moved AS (
 			UPDATE calls SET state = 'ended', ended_at = now(), state_deadline = NULL,
 			                 end_reason = CASE state WHEN 'ringing' THEN 'missed' WHEN 'connecting' THEN 'failed' ELSE 'dropped' END
-			WHERE state IN ('ringing', 'connecting', 'reconnecting') AND state_deadline <= now()
+			WHERE kind = 'direct' AND state IN ('ringing', 'connecting', 'reconnecting') AND state_deadline <= now()
 			RETURNING id, end_reason, media_room),
 		events AS (INSERT INTO call_events (call_id, kind) SELECT id, end_reason FROM moved)
 		SELECT m.id, m.end_reason, caller.user_id, callee.user_id, m.media_room

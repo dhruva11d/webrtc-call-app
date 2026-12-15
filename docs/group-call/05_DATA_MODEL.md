@@ -120,6 +120,13 @@ Every group action runs the same way (it extends `Store.transition`):
 Messages are sent **after** the commit so a message never describes a change that was rolled back. If the process
 dies between commit and send, the next `hello` snapshot repairs it (ADR 20).
 
+**Events written by the store (kind, actor):** `group_started` (host); `invitee_busy` (the invitee who was not rung; it must not be `busy`, which is how a whole call ends, with the host as actor).
+**Insert order:** every action that inserts several `call_participants` rows does it in user-id order, host included, because the 1:1 `Start` takes its two people in id order too; a different order deadlocks (`TestAGroupStartAndACrossingOneToOneCallNeverDeadlock`).
+**The 1:1 sweeper and restart recovery skip group calls** (`WHERE kind = 'direct'`) until the group rules of section 5 exist (G1 item 8, G2).
+
+**OPEN (found in G1 item 3):** `07` section 1 says a person who left may join again "with a new row", but `call_participants` has `PRIMARY KEY (call_id, user_id)`: one row per person per call. Either a rejoin reuses the row (reset status, `left_at` NULL, new seat; `call_events` keeps the history) or the key changes in a later migration. Decide before link join (G3). Recommended: reuse the row.
+**Acceptance AC-13-2 as written cannot happen for invited people:** a ringing invitee already holds a place, so an accept never meets a full call (`TestNineInviteesAcceptingAtOnceAllGetADifferentSeat`). "The call is full" is only for link joins and invites, where the cap is checked.
+
 ## 5. Queries that need care
 
 **Lowest free seat** (inside the join transaction):

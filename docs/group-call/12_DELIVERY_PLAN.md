@@ -38,7 +38,9 @@ A second phone (Redmi Note 8) repeated G0-b and G0-e: it works, with a hardware 
 Open: G0-f on a real network, a third phone model, battery on an unplugged phone, and G0-g (optional). G6a is no longer blocked by the frame-format proof.
 
 **G1 status (2026-12-15):** item 1 (migration `0003` and its tests) is done: `0003_group_calls.sql` as drafted in `05`, T-DATA-01, 02, 03 green with a break check, the 1:1 packages (`calls`, `auth`, `events`) green on the new schema.
-Next: item 2 (store: start group), then 3 to 14 of section 4.
+Item 2 (store: start group) is done: `Store.StartGroup` in `internal/calls/group.go`; the 1:1 sweeper and restart recovery now skip group calls (`kind = 'direct'`); 11 new tests plus break checks (no `ON CONFLICT`, no id order, no `kind` guard).
+Item 3 (accept and decline) is done: `AcceptGroup` and `DeclineGroup` in `internal/calls/group.go`; the 1:1 `transition` now has `kind = 'direct'`.
+Next: item 4 (invite and upgrade), then 5 to 14 of section 4.
 
 *Size is **focused working days with AI help, plus or minus 40%**. It is the least certain number in this plan. About
 69 to 87 days in total with end-to-end encryption and the TCP path (75 to 95 if TURN over TLS on 443 is also built); at part-time pace that is roughly 14 to 18 calendar weeks. Before ADR 22 and 23 it was 52 to 66. G0 exists to shrink the

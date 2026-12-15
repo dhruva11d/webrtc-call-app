@@ -111,6 +111,10 @@ trace of it in the code), so the work is: register the extension in the media en
 and feed a small detector (`07` section 3). The detector publishes `call.speaking` (the dominant speaker and the set
 of people speaking) only when it changes. Muted people send no audio and are never named.
 
+**G0 findings that change the work (2026-12-15, `reports/G0.md`):** the media server answers only the header extensions it has registered, so
+`urn:ietf:params:rtp-hdrext:ssrc-audio-level` must be added to the media engine in `internal/rtc/api.go` and `internal/bwe/rig.go` (G3); until then the
+answer drops it and no level can be read.
+
 ## 8. Control flows (all are server-decided; the phones only ask)
 
 **Start a group call.** Host `call.start {to_user_ids}` -> `admission` checks the cap -> one transaction creates the

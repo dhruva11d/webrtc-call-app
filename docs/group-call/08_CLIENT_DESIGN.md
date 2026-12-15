@@ -69,8 +69,9 @@ The existing `StatsPanel` stays and gains a line per slot (see 5).
 in the Opus line, by the same SDP step that asks for audio NACK) and layer gating (turn encodings on and off on
 `media.layers`).
 
-**Downlink** (new): created once after `call.accepted`, with 10 audio and 10 video receive-only transceivers named
-`a0..a9`, `v0..v9`; the answer comes from `POST /simulcast-down`. When a track arrives its `mid` gives the seat.
+**Downlink** (new): created once after `call.accepted`, with 10 audio and 10 video receive-only transceivers, created audio first and then video
+(so slot k is audio `mid` k and video `mid` 10+k); the answer comes from `POST /simulcast-down`. When a track arrives its `mid`, and its
+stream id `seatK`, give the seat. (G0-a: proven on the server half; G0-b proves that libwebrtc assigns the mids in this order.)
 `SlotRenderers` keeps **video renderers only for tiles on the screen** (at most 3 + 6, usually 3 to 4) and attaches
 or detaches them as the layout changes; audio tracks of all seats play through the device's audio output.
 

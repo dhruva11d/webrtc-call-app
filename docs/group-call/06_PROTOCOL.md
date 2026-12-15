@@ -68,7 +68,7 @@ All use `Authorization: Bearer TICKET`.
 | Method and path | Purpose |
 |---|---|
 | `POST /simulcast?room&user` | uplink offer (exists, unchanged) |
-| `POST /simulcast-down?room` | **new**: the client's downlink offer with 10 audio and 10 video receive-only m-lines named `a0..a9` and `v0..v9`; the answer keeps the names; header `X-Sub-Id` |
+| `POST /simulcast-down?room` | **new**: the client's downlink offer with 10 audio and 10 video receive-only lines, all audio first and then all video: slot k is audio line k and video line 10+k (the line's `mid` number, in creation order). The server also names each track's stream `seatK`. Header `X-Sub-Id` |
 | `POST /simulcast-want` | **new**: body `{sub, want: [{seat, tier, pinned}]}` where `tier` is `full` (one large tile), `main`, `grid` or `hidden`; the full list replaces the old one; at most 5 per second per downlink; answers 204 |
 | `/simulcast-sub`, `/simulcast-select` | unchanged, for old apps and direct calls from old apps |
 

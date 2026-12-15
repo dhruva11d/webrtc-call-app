@@ -105,15 +105,27 @@ Effects: the browser upload you saw collapse is smaller, and the server input fa
 This is also what makes the "browser sends only the small picture" case a normal, handled state instead of a stall.
 
 ## 7. Who is speaking (ADR 17)
-Each phone already sends an audio level on every voice packet if the header extension
+A sender puts an audio level on every audio packet if the header extension
 `urn:ietf:params:rtp-hdrext:ssrc-audio-level` (RFC 6464) is negotiated. Today the server does not ask for it (no
 trace of it in the code), so the work is: register the extension in the media engine, read it in `forwardAudio`,
 and feed a small detector (`07` section 3). The detector publishes `call.speaking` (the dominant speaker and the set
 of people speaking) only when it changes. Muted people send no audio and are never named.
 
-**G0 findings that change the work (2026-12-15, `reports/G0.md`):** the media server answers only the header extensions it has registered, so
-`urn:ietf:params:rtp-hdrext:ssrc-audio-level` must be added to the media engine in `internal/rtc/api.go` and `internal/bwe/rig.go` (G3); until then the
-answer drops it and no level can be read.
+**G0 findings that change the work (2026-12-15, `reports/G0.md`):**
+- The media server answers only the header extensions it has registered, so `urn:ietf:params:rtp-hdrext:ssrc-audio-level` must be added to the media
+  engine in `internal/rtc/api.go` and `internal/bwe/rig.go` (G3); until then the answer drops it and no level can be read.
+- Chrome sends the level on every audio packet (728 of 728), but its "voice" flag is on for every packet too, even silent ones (478 of 478), unless
+  silence suppression is on. The detector must decide from the level value (`07` section 3).
+- **The forward path must clear every RTP header extension of the publisher's packet** before it writes to a viewer. With the extensions kept, a Chrome
+  viewer with 20 lines received for about 2 s and then nothing, although the connection stayed up and the server kept writing (T-MEDIA-06). The
+  1:1 path copies the packet and has no code that clears them (searched `internal/simulcast`, `internal/rtc`, `internal/bwe`); it works today most
+  likely because the line numbers happen to match. Which extension does the harm was not isolated.
+- A Chrome publisher ignores a keyframe request that comes soon after the previous one (PLI or FIR, all layers together). A server that asks once got the
+  keyframe after about 3 s; a server that **repeats the request every 300 ms until the keyframe arrives** got it in 0.35 to 0.4 s (R-25, T-MEDIA-08).
+  The 1:1 path asks once per switch and forwards viewer requests at most every 1.5 s (`viewerPLIGap`), so it probably waits the same; not tested.
+- Chrome pads its top layer with packets that have no payload (R-27); they must not count as a live layer and must not be forwarded.
+- A browser makes 3 simulcast layers only from 960x540; at 640x360 it sent two.
+- Limit every downlink line to the codecs in use: offer 74 KB to 24 KB and answer 46 KB to 14 KB for 10 + 10 lines.
 
 ## 8. Control flows (all are server-decided; the phones only ask)
 

@@ -31,7 +31,7 @@ Legend. Design = section of the document that decides it. Tests = ids from `11`.
 | UC-19 | Camera on, off, flip | FR-17 | AC-19-1, 19-2 | `06` s2, `09` s3 | T-E2E-05, T-DEV-01 | G4/G5 |
 | UC-20 | Speaker, earpiece, headset | FR-18 | AC-20-1 | `08` s4, `AUDIO_PLAN` step 4 | T-DEV-01 | G5 |
 | UC-21 | Permissions | FR-19 | AC-21-1 | `09` s7 | T-DEV-01 | G4/G5 |
-| UC-22 | Picture quality follows the tile | FR-20 | AC-22-1 to 22-4 | `07` s5, `04` s5 | T-ALLOC-01, T-ALLOC-02, T-ALLOC-03, T-MEDIA-03 | G3 |
+| UC-22 | Picture quality follows the tile | FR-20 | AC-22-1 to 22-4 | `07` s5, `04` s5 | T-ALLOC-01, T-ALLOC-02, T-ALLOC-03, T-MEDIA-03, T-MEDIA-08 | G3 |
 | UC-23 | Weak connection | FR-21 | AC-23-1 | `07` s5, `09` s9 | T-ALLOC-01, T-CHAOS-03 | G3, G7 |
 | UC-24 | Reconnect and server restart | FR-22 | AC-24-1 to 24-4 | `04` s8, `05` s5, `08` s4 | T-STORE-08, T-CHAOS-01, T-CHAOS-02 | G2, G7 |
 | UC-25 | Interruptions and background | FR-23 | AC-25-1, 25-2 | `08` s6 | T-DEV-01 | G5 |
@@ -56,6 +56,7 @@ Legend. Design = section of the document that decides it. Tests = ids from `11`.
 | T-STORE-06 | seats are the lowest free number and never shared | UC-15, UC-26, slot mapping in UC-08 |
 | T-PROTO-01 | Go, Dart and TypeScript read the same message fixtures | every message in `06` |
 | T-MEDIA-01, T-MEDIA-02 | the 10-slot downlink works and a reused seat starts clean | UC-05, UC-08, UC-15, UC-22 |
+| T-MEDIA-06, T-MEDIA-07 | the forward path clears publisher extensions and drops padding | UC-08, UC-22 |
 | T-SEC-04 | every rate limit fires and recovers | UC-11, UC-12, UC-17, UC-26 |
 | T-SEC-07 | every host action leaves an audit row with the actor | UC-32, UC-33, UC-34 |
 | T-LAY-03 | a frozen main tile is reported by the stats reader | UC-22, UC-23 |

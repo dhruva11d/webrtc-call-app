@@ -1,0 +1,383 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>G0-b lab</title>
+<style>
+body { font: 12px monospace; margin: 8px; }
+#grid { display: grid; grid-template-columns: repeat(5, 200px); gap: 6px; }
+.cell { border: 1px solid #888; }
+video { width: 200px; height: 112px; background: #222; display: block; }
+pre { white-space: pre-wrap; }
+</style>
+</head>
+<body>
+<div id="grid"></div>
+<pre id="log"></pre>
+<script>
+(function () {
+  var q = new URLSearchParams(location.search);
+  var P = Number(q.get('p') || 6);
+  var SIM = q.get('sim') !== '0';
+  var MODE = q.get('mode') || 'full';
+  var DTX = q.get('dtx') === '1';
+  var RED = q.get('red') === '1';
+  var TRIM = q.get('trim') === '1';
+  var CAM = q.get('cam') === '1';
+  var W = Number(q.get('w') || 960);
+  var H = Number(q.get('h') || 540);
+  var FPS = Number(q.get('fps') || 15);
+  var result = { params: { P: P, SIM: SIM, MODE: MODE, DTX: DTX, RED: RED, W: W, H: H, FPS: FPS }, steps: {}, userAgent: navigator.userAgent };
+  window.__result = result;
+  window.__done = false;
+  var logEl = document.getElementById('log');
+  function say(m) { console.log(m); logEl.textContent += m + '\n'; }
+  function sleep(ms) { return new Promise(function (r) { setTimeout(r, ms); }); }
+  async function getJSON(u) { return (await fetch(u, { cache: 'no-store' })).json(); }
+
+  async function gathered(pc) {
+    if (pc.iceGatheringState === 'complete') return;
+    await new Promise(function (res) {
+      function f() {
+        if (pc.iceGatheringState === 'complete') { pc.removeEventListener('icegatheringstatechange', f); res(); }
+      }
+      pc.addEventListener('icegatheringstatechange', f);
+      setTimeout(res, 5000);
+    });
+  }
+
+  async function post(url, desc) {
+    var r = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ type: desc.type, sdp: desc.sdp }) });
+    if (!r.ok) throw new Error(url + ' ' + r.status + ' ' + (await r.text()));
+    return r.json();
+  }
+
+  function only(t, kind, mimes) {
+    var caps = RTCRtpReceiver.getCapabilities(kind).codecs;
+    var out = [];
+    mimes.forEach(function (m) {
+      caps.forEach(function (c) { if (c.mimeType.toLowerCase() === m) out.push(c); });
+    });
+    t.setCodecPreferences(out);
+  }
+
+  async function pairOf(pc) {
+    var st = await pc.getStats();
+    var byId = {};
+    st.forEach(function (r) { byId[r.id] = r; });
+    var out = null;
+    st.forEach(function (r) {
+      if (r.type === 'transport' && r.selectedCandidatePairId && byId[r.selectedCandidatePairId]) {
+        var cp = byId[r.selectedCandidatePairId];
+        var l = byId[cp.localCandidateId] || {};
+        var m = byId[cp.remoteCandidateId] || {};
+        out = { localProtocol: l.protocol, localType: l.candidateType, remoteProtocol: m.protocol, remoteType: m.candidateType, remoteAddress: m.address };
+      }
+    });
+    return out;
+  }
+
+  async function until(fn, ms, every) {
+    var t0 = performance.now();
+    for (;;) {
+      var v = await fn();
+      if (v) return { ok: true, ms: Math.round(performance.now() - t0) };
+      if (performance.now() - t0 > ms) return { ok: false, ms: Math.round(performance.now() - t0) };
+      await sleep(every || 100);
+    }
+  }
+
+  var pubs = [];
+  async function startPublisher(i) {
+    var hue = i * 36;
+    var canvas = document.createElement('canvas');
+    canvas.width = W;
+    canvas.height = H;
+    var ctx = canvas.getContext('2d');
+    var n = 0;
+    function draw() {
+      n++;
+      ctx.fillStyle = 'hsl(' + hue + ',85%,50%)';
+      ctx.fillRect(0, 0, W, H);
+      ctx.fillStyle = '#fff';
+      ctx.font = '72px monospace';
+      ctx.fillText('P' + i, 20, 100);
+      ctx.fillStyle = '#000';
+      ctx.fillRect((n * 7) % (W - 40), H - 60, 40, 40);
+    }
+    draw();
+    setInterval(draw, 1000 / FPS);
+    var stream = CAM ? await navigator.mediaDevices.getUserMedia({ video: { width: W, height: H, frameRate: FPS } }) : canvas.captureStream(FPS);
+    var ac = new AudioContext();
+    await ac.resume();
+    var osc = ac.createOscillator();
+    osc.frequency.value = 300 + i * 40;
+    var gain = ac.createGain();
+    gain.gain.value = 0;
+    var dest = ac.createMediaStreamDestination();
+    osc.connect(gain);
+    gain.connect(dest);
+    osc.start();
+    var phase = i % 3;
+    setInterval(function () { phase = (phase + 1) % 3; gain.gain.value = phase === 0 ? 0.3 : 0; }, 1000);
+
+    var pc = new RTCPeerConnection();
+    var vt = null;
+    if (MODE !== 'audio') {
+      var init = { direction: 'sendonly' };
+      if (SIM) {
+        init.sendEncodings = [
+          { rid: 'q', scaleResolutionDownBy: 4, maxBitrate: 150000 },
+          { rid: 'h', scaleResolutionDownBy: 2, maxBitrate: 500000 },
+          { rid: 'f', maxBitrate: 1500000 }
+        ];
+      }
+      vt = pc.addTransceiver(stream.getVideoTracks()[0], init);
+      only(vt, 'video', ['video/vp8']);
+    }
+    var at = pc.addTransceiver(dest.stream.getAudioTracks()[0], { direction: 'sendonly' });
+    only(at, 'audio', RED ? ['audio/red', 'audio/opus'] : ['audio/opus']);
+    var offer = await pc.createOffer();
+    await pc.setLocalDescription(offer);
+    await gathered(pc);
+    var answer = await post('/pub?id=' + i + (DTX ? '&dtx=1' : ''), pc.localDescription);
+    await pc.setRemoteDescription(answer);
+    pubs[i] = { pc: pc, vt: vt, at: at };
+  }
+
+  function hueIndex(video, c8) {
+    if (!video.videoWidth) return -1;
+    var g = c8.getContext('2d');
+    g.drawImage(video, 0, 0, 8, 8);
+    var d = g.getImageData(0, 0, 8, 8).data;
+    var r = 0, gr = 0, b = 0;
+    for (var p = 0; p < d.length; p += 4) { r += d[p]; gr += d[p + 1]; b += d[p + 2]; }
+    var mx = Math.max(r, gr, b), mn = Math.min(r, gr, b);
+    if (mx - mn < mx * 0.15) return -1;
+    var h;
+    if (mx === r) h = ((gr - b) / (mx - mn)) % 6;
+    else if (mx === gr) h = (b - r) / (mx - mn) + 2;
+    else h = (r - gr) / (mx - mn) + 4;
+    h = (h * 60 + 360) % 360;
+    return Math.round(h / 36) % 10;
+  }
+
+  async function main() {
+    for (var i = 0; i < P; i++) await startPublisher(i);
+    var up = await until(async function () {
+      var s = await getJSON('/stats');
+      for (var k = 0; k < P; k++) {
+        var p = s.pubs[String(k)];
+        if (!p || p.audio.packets < 20) return false;
+        if (MODE !== 'audio') {
+          var want = SIM ? ['q', 'h', 'f'] : ['h'];
+          for (var j = 0; j < want.length; j++) if (!p.layers[want[j]] || p.layers[want[j]].packets < 20) return false;
+        }
+      }
+      return true;
+    }, 30000, 250);
+    result.steps.publishersUp = up;
+    say('publishers up: ' + JSON.stringify(up));
+
+    if (MODE === 'audio') {
+      var samples = [];
+      var last = null;
+      for (var t = 0; t < 14; t++) {
+        var s = await getJSON('/stats');
+        var a = s.pubs['0'].audio;
+        if (last !== null) samples.push(a.packets - last);
+        last = a.packets;
+        await sleep(1000);
+      }
+      var fin = (await getJSON('/stats')).pubs['0'].audio;
+      var sorted = samples.slice().sort(function (x, y) { return x - y; });
+      result.steps.audio = { perSecond: samples, min: sorted[0], median: sorted[Math.floor(sorted.length / 2)], max: sorted[sorted.length - 1], total: samples.reduce(function (x, y) { return x + y; }, 0), levelsRead: fin.levels, voiced: fin.voiced, minLevel: fin.minLevel, maxLevel: fin.maxLevel, quietPackets: fin.quiet, quietButVoiced: fin.quietVoiced, redNegotiated: fin.red };
+      window.__done = true;
+      return;
+    }
+
+    var grid = document.getElementById('grid');
+    var videos = [];
+    var c8 = document.createElement('canvas');
+    c8.width = 8;
+    c8.height = 8;
+    for (var k = 0; k < 10; k++) {
+      var cell = document.createElement('div');
+      cell.className = 'cell';
+      var v = document.createElement('video');
+      v.autoplay = true;
+      v.muted = true;
+      v.playsInline = true;
+      cell.appendChild(v);
+      var lab = document.createElement('div');
+      lab.textContent = 'slot ' + k;
+      cell.appendChild(lab);
+      grid.appendChild(cell);
+      videos.push(v);
+    }
+    var frameTimes = videos.map(function () { return []; });
+    videos.forEach(function (v, i) {
+      if (!v.requestVideoFrameCallback) return;
+      var cb = function (now) { frameTimes[i].push(now); v.requestVideoFrameCallback(cb); };
+      v.requestVideoFrameCallback(cb);
+    });
+
+    function probe(trim) {
+      var pc = new RTCPeerConnection();
+      for (var a = 0; a < 10; a++) { var ta = pc.addTransceiver('audio', { direction: 'recvonly' }); if (trim) only(ta, 'audio', ['audio/red', 'audio/opus']); }
+      for (var b = 0; b < 10; b++) { var tv = pc.addTransceiver('video', { direction: 'recvonly' }); if (trim) only(tv, 'video', ['video/vp8']); }
+      return pc.createOffer().then(function (o) { pc.close(); return o.sdp.length; });
+    }
+    result.steps.offerBytes = { default: await probe(false), trimmed: await probe(true) };
+
+    var down = new RTCPeerConnection();
+    var tracks = 0, negNeeded = 0;
+    var streamIds = {};
+    var media = [];
+    down.ontrack = function (e) {
+      tracks++;
+      var k = down.getTransceivers().indexOf(e.transceiver);
+      var slot = k % 10;
+      streamIds[k] = e.streams[0] ? e.streams[0].id : null;
+      media[slot] = media[slot] || new MediaStream();
+      media[slot].addTrack(e.track);
+      videos[slot].srcObject = media[slot];
+      videos[slot].play().catch(function () {});
+    };
+    var aT = [], vT = [];
+    for (var a = 0; a < 10; a++) { var xa = down.addTransceiver('audio', { direction: 'recvonly' }); if (TRIM) only(xa, 'audio', ['audio/opus']); aT.push(xa); }
+    for (var b = 0; b < 10; b++) { var xv = down.addTransceiver('video', { direction: 'recvonly' }); if (TRIM) only(xv, 'video', ['video/vp8']); vT.push(xv); }
+    var offer = await down.createOffer();
+    await down.setLocalDescription(offer);
+    await gathered(down);
+    result.steps.mids = down.getTransceivers().map(function (t) { return t.mid; });
+    var t0 = performance.now();
+    var answer = await post('/down', down.localDescription);
+    await down.setRemoteDescription(answer);
+    result.steps.answerBytes = answer.sdp.length;
+    result.steps.downOfferBytes = down.localDescription.sdp.length;
+    result.steps.negotiatedMs = Math.round(performance.now() - t0);
+    down.onnegotiationneeded = function () { negNeeded++; };
+    var conn = await until(function () { return down.connectionState === 'connected'; }, 15000, 50);
+    result.steps.connected = conn;
+    say('downlink connected: ' + JSON.stringify(conn));
+
+    for (var s = 0; s < P; s++) await fetch('/slot?slot=' + s + '&pub=' + s + '&rid=h', { method: 'POST' });
+
+    async function slotInfo(k) {
+      var info = { vPackets: 0, frames: 0, w: 0, h: 0, freezes: 0, aPackets: 0, aLevel: 0 };
+      (await vT[k].receiver.getStats()).forEach(function (r) {
+        if (r.type === 'inbound-rtp') { info.vPackets = r.packetsReceived; info.frames = r.framesDecoded || 0; info.w = r.frameWidth || 0; info.h = r.frameHeight || 0; info.freezes = r.freezeCount || 0; }
+      });
+      (await aT[k].receiver.getStats()).forEach(function (r) {
+        if (r.type === 'inbound-rtp') { info.aPackets = r.packetsReceived; info.aLevel = r.audioLevel || 0; }
+      });
+      return info;
+    }
+
+    await sleep(6000);
+    var pcs = { inbound: [], transport: null, pair: null };
+    (await down.getStats()).forEach(function (r) {
+      if (r.type === 'inbound-rtp') pcs.inbound.push({ kind: r.kind, mid: r.mid, packets: r.packetsReceived, bytes: r.bytesReceived, frames: r.framesDecoded });
+      if (r.type === 'transport') pcs.transport = { bytesReceived: r.bytesReceived, bytesSent: r.bytesSent, dtls: r.dtlsState };
+      if (r.type === 'candidate-pair' && r.nominated) pcs.pair = { state: r.state, bytesReceived: r.bytesReceived, bytesSent: r.bytesSent };
+    });
+    pcs.inbound = pcs.inbound.slice(0, 30);
+    result.steps.pcStats = pcs;
+    var mapping = [];
+    var ok = true;
+    for (var m = 0; m < 10; m++) {
+      var inf = await slotInfo(m);
+      inf.slot = m;
+      inf.seenPerson = hueIndex(videos[m], c8);
+      inf.streamId = streamIds[m + 10];
+      mapping.push(inf);
+      if (m < P) { if (inf.seenPerson !== m || inf.frames < 20 || inf.aPackets < 20) ok = false; }
+      else if (inf.frames !== 0) ok = false;
+    }
+    result.steps.mapping = { ok: ok, slots: mapping, tracksOpened: tracks };
+    result.steps.downlinkPair = await pairOf(down);
+    result.steps.publisherPair = await pairOf(pubs[0].pc);
+    say('mapping ok: ' + ok);
+
+    var before = { tracks: tracks, neg: negNeeded };
+    var t3 = performance.now();
+    await fetch('/slot?slot=3&pub=' + (P - 1) + '&rid=h', { method: 'POST' });
+    var sw = await until(function () { return hueIndex(videos[3], c8) === (P - 1) % 10; }, 10000, 20);
+    sw.note = 'an empty seat gets a person';
+    sw.newTracks = tracks - before.tracks;
+    sw.newNegotiations = negNeeded - before.neg;
+    sw.signaling = down.signalingState;
+    result.steps.seatSwitch = sw;
+    say('seat switch: ' + JSON.stringify(sw));
+
+    await sleep(1000);
+    var tSwap = performance.now();
+    await fetch('/slot?slot=0&pub=' + (P - 1) + '&rid=h', { method: 'POST' });
+    var shown = await until(function () { return hueIndex(videos[0], c8) === (P - 1) % 10; }, 10000, 20);
+    await sleep(2000);
+    var seen = frameTimes[0].filter(function (x) { return x >= tSwap - 400; });
+    var gaps = [];
+    for (var g = 1; g < seen.length; g++) gaps.push(seen[g] - seen[g - 1]);
+    result.steps.seatReplace = { note: 'a visible person is replaced on the same slot', shownAfterMs: shown.ok ? shown.ms : null, framesSeen: seen.length, maxFrameGapMs: Math.round(Math.max.apply(null, gaps.length ? gaps : [0])), newTracks: tracks - before.tracks, newNegotiations: negNeeded - before.neg };
+    say('seat replace: ' + JSON.stringify(result.steps.seatReplace));
+
+    if (SIM) {
+      await fetch('/slot?slot=2&pub=2&rid=q', { method: 'POST' });
+      var toQ = await until(async function () { var i2 = await slotInfo(2); return i2.w > 0 && i2.w <= 260; }, 10000, 100);
+      toQ.width = (await slotInfo(2)).w;
+      await fetch('/slot?slot=2&pub=2&rid=f', { method: 'POST' });
+      var toF = await until(async function () { var i3 = await slotInfo(2); return i3.w >= 900; }, 10000, 100);
+      toF.width = (await slotInfo(2)).w;
+      result.steps.layerChange = { toQ: toQ, toF: toF };
+      say('layer change: ' + JSON.stringify(result.steps.layerChange));
+
+      var sender = pubs[0].vt.sender;
+      async function window15() {
+        var w1 = (await getJSON('/stats')).pubs['0'].layers;
+        await sleep(1500);
+        var w2 = (await getJSON('/stats')).pubs['0'].layers;
+        var out = {};
+        Object.keys(w2).forEach(function (r) { out[r] = { all: w2[r].packets - (w1[r] ? w1[r].packets : 0), withPayload: w2[r].media - (w1[r] ? w1[r].media : 0), bytes: w2[r].bytes - (w1[r] ? w1[r].bytes : 0) }; });
+        return out;
+      }
+      function dump(par) { return par.encodings.map(function (e) { return { rid: e.rid, active: e.active, scale: e.scaleResolutionDownBy, maxBitrate: e.maxBitrate }; }); }
+      var gating = { packetsPer1500msBefore: await window15() };
+      var par = sender.getParameters();
+      gating.encodingsBefore = dump(par);
+      par.encodings.forEach(function (e) { if (e.rid === 'f') e.active = false; });
+      await sender.setParameters(par);
+      gating.encodingsAfterSet = dump(sender.getParameters());
+      await sleep(1500);
+      gating.packetsPer1500msWhileFOff = await window15();
+      par = sender.getParameters();
+      par.encodings.forEach(function (e) { if (e.rid === 'f') e.active = true; });
+      var keyBefore = (await getJSON('/stats')).pubs['0'].layers.f.keyframes;
+      await sender.setParameters(par);
+      gating.keyframeAfterReactivation = await until(async function () { return (await getJSON('/stats')).pubs['0'].layers.f.keyframes > keyBefore; }, 10000, 100);
+      result.steps.gating = gating;
+      var plis = [];
+      var order = ['q', 'h', 'f', 'q', 'h', 'f'];
+      for (var oi = 0; oi < order.length; oi++) {
+        var rr = order[oi];
+        var kb = (await getJSON('/stats')).pubs['2'].layers[rr].keyframes;
+        await fetch('/slot?slot=2&pub=2&rid=' + rr, { method: 'POST' });
+        var got = await until(async function () { return (await getJSON('/stats')).pubs['2'].layers[rr].keyframes > kb; }, 8000, 50);
+        plis.push({ rid: rr, arrived: got.ok, keyframeAfterRequestMs: (await getJSON('/stats')).pubs['2'].layers[rr].keyMs });
+      }
+      result.steps.pliToKeyframe = plis;
+      say('gating: ' + JSON.stringify(gating));
+    }
+
+    await sleep(2000);
+    var finalSlots = [];
+    for (var z = 0; z < 10; z++) { var fi = await slotInfo(z); fi.slot = z; fi.seenPerson = hueIndex(videos[z], c8); finalSlots.push(fi); }
+    result.steps.final = { slots: finalSlots, tracksOpened: tracks, newNegotiations: negNeeded, signaling: down.signalingState, serverStats: await getJSON('/stats') };
+    window.__done = true;
+  }
+
+  main().catch(function (e) { result.error = String((e && e.stack) || e); window.__done = true; });
+})();
+</script>
+</body>
+</html>

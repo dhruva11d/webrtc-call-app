@@ -70,6 +70,9 @@ while `node quality/validate.js` shows an error (`CLAUDE.md` rule 1).
 | T-MEDIA-03 | `want` changes layer within 1 s; a starved layer is replaced (existing P61 rule inside slots) | media | G3 |
 | T-MEDIA-04 | removal closes the removed person's media in under 1 s | media | G6 |
 | T-MEDIA-05 | 10 publishers, 10 downlinks, 5% loss: voice guessed under 1% (RED and NACK) | media | G2 |
+| T-MEDIA-06 | a forwarded packet carries none of the publisher's RTP header extensions; a viewer with 20 lines keeps receiving for 60 s | media | G2 |
+| T-MEDIA-07 | a packet without payload (padding) is neither forwarded nor counted as a live layer | media | G2, G3 |
+| T-MEDIA-08 | a seat or layer change shows the new picture within 1 s even right after the previous keyframe request: the server repeats the request every 300 ms until it arrives (G0-b: 0.4 s; asking once took 3 s); the stats line shows the wait | media | G3 |
 | T-AUD-01 | silence suppression with redundant audio: sensible stats, no cut speech in a 30 s recording test | media | G0, G7 |
 
 ### Security

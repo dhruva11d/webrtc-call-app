@@ -109,6 +109,8 @@ a voice is 50 per second while sending. At N = 10:
 - video out: `10 x 3 x 50` = **1,500 pps**
 - in: `10 x (17 + 50 + 50)` = about **1,200 pps** (more with `f`)
 - total: **about 8,000 pps without suppression, about 4,400 pps with it**
+- *Measured in G0-d (Chrome): a silent sender makes about 4 packets per second with suppression alone and about 10 with RED on top. With RED, voice out is
+  `10 x (3 x 50 + 6 x 10)` = about 2,100 pps and the total about 4,800 pps, about 44% CPU: still under 70%.*
 
 **CPU.** Calibrating on the one measurement (900 pps is about 10%): about 110 pps per 1% of the machine.
 - 8,000 pps: about **73%** (over the 70% target)

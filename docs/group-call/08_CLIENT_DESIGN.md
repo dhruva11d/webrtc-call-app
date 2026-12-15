@@ -71,7 +71,7 @@ in the Opus line, by the same SDP step that asks for audio NACK) and layer gatin
 
 **Downlink** (new): created once after `call.accepted`, with 10 audio and 10 video receive-only transceivers, created audio first and then video
 (so slot k is audio `mid` k and video `mid` 10+k); the answer comes from `POST /simulcast-down`. When a track arrives its `mid`, and its
-stream id `seatK`, give the seat. (G0-a: proven on the server half; G0-b proves that libwebrtc assigns the mids in this order.)
+stream id `seatK`, give the seat. (Proven on the server (G0-a) and in Chrome 158 (G0-b): Chrome gives the lines `mid` 0 to 19 in creation order when it makes the offer, before any answer. The phone is still open. Limit each line to the codecs in use: offer 74 KB to 24 KB, answer 46 KB to 14 KB.)
 `SlotRenderers` keeps **video renderers only for tiles on the screen** (at most 3 + 6, usually 3 to 4) and attaches
 or detaches them as the layout changes; audio tracks of all seats play through the device's audio output.
 

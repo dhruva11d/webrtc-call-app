@@ -30,6 +30,9 @@ How the work is cut up, in what order, and what must be true before the next ste
 | **G7a** | TURN over TLS on 443 (optional) | Only if the tests in `17` section 6 show a network you care about: TURN inside `cmd/api`, restricted relay, short credentials, port 443 shared with Caddy, `ice_servers` in the media block | T-NET-04, T-NET-05, T-NET-06 green; the web page and the relay both work on 443 | 6 to 8 days |
 | **G8** | Release | Deploy rehearsal and rollback rehearsal; canary with you; old-APK check; documents merged (`RUNBOOK.md`, `PROTOCOL.md`); release notes | T-OPS-01, T-COMP-03, walkthrough all steps; PRD release criteria (`01` section 11) all ticked | 2 to 3 days |
 
+**G0 status (2026-12-15, `reports/G0.md`):** done for the server (Pion with Pion clients) and for Chrome: G0-a, G0-b web, G0-c, G0-d, G0-f.
+Open: G0-b phone, G0-c/d/f on the phone, G0-e (the frame format between phone and browser), and G0-g (optional).
+
 *Size is **focused working days with AI help, plus or minus 40%**. It is the least certain number in this plan. About
 69 to 87 days in total with end-to-end encryption and the TCP path (75 to 95 if TURN over TLS on 443 is also built); at part-time pace that is roughly 14 to 18 calendar weeks. Before ADR 22 and 23 it was 52 to 66. G0 exists to shrink the
 uncertainty of G2 early.
@@ -120,3 +123,6 @@ Likelihood and impact: L low, M medium, H high. "Early signal" is what tells us 
 | R-22 | Port 443 cannot be shared with Caddy, or the same-machine relay path fails on Oracle | M | M | G0-g; L2 is optional | G0 |
 | R-23 | People read the lock as stronger than it is (a lying server) | L | M | the lock comes only from this app's proof; security code; plain words in the privacy text | G6a |
 | R-24 | Home-made or wrongly used cryptography | L | H | platform primitives only, shared vectors, security review and your read before G6a passes (`14`) | G6a |
+| R-25 | A Chrome publisher ignores a keyframe request that comes soon after the previous one; a server that asks once then waits about 3 s for the viewer's own retry (measured in G0-b) | H | M | the server repeats the request every 300 ms until the keyframe arrives, for up to about 2 s (measured: 0.4 s instead of 3 s); keep the 1.5 s gap only for requests that come from viewers; T-MEDIA-08; check the 1:1 path and the phone | G2, G3 |
+| R-26 | Forwarding a publisher's RTP header extensions to a viewer with many lines stops reception after about 2 s (measured in G0-b) | M | H | the forward path clears every publisher extension; T-MEDIA-06 | G2 |
+| R-27 | Chrome pads the top layer with packets that have no payload (96% of its packets with synthetic video, 55% with the fake camera); they fake a live layer and waste downlink | M | M | ignore packets without payload in the liveness and rate checks and do not forward them; T-MEDIA-07; measure with a real camera | G2, G3 |

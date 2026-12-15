@@ -55,6 +55,9 @@ active = voiced >= VOICED_SHARE_ON                          # start talking
 if active: lastActiveAt = now
 level  = mean over the last 2 s of (127 - L) for voiced frames, else 0
 ```
+**G0-c and G0-d (Chrome):** `V` is 1 on every packet, silent ones too, unless silence suppression is on, so `L <= L_ON` is what decides; `V` only helps when
+suppression is on. With suppression a silent person sends about 4 packets per second (about 10 with RED on top), so the window counts **no packets as
+silence**; it does not take a share of the packets that happened to arrive.
 **Dominant speaker:**
 ```
 candidate = person with active = true and the highest level (ties: the current dominant, then the smaller seat)

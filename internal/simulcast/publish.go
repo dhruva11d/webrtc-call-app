@@ -1,6 +1,7 @@
 package simulcast
 
 import (
+	"call-app/internal/red"
 	"encoding/hex"
 	"encoding/json"
 	"log"
@@ -59,21 +60,10 @@ func PublishHandler(api *webrtc.API, auth *roomauth.Auth) http.HandlerFunc {
 
 		sim.startPublisher(pc)
 
-		pc.OnTrack(func(remote *webrtc.TrackRemote, _ *webrtc.RTPReceiver) {
+		pc.OnTrack(func(remote *webrtc.TrackRemote, receiver *webrtc.RTPReceiver) {
 			if remote.Kind() == webrtc.RTPCodecTypeAudio {
-				if !strings.EqualFold(remote.Codec().MimeType, webrtc.MimeTypeOpus) {
-					log.Printf("audio track %s ignored: only Opus is supported", remote.Codec().MimeType)
-					return
-				}
-				log.Printf("audio started: %s/%s", room, user)
-				for {
-					pkt, _, err := remote.ReadRTP()
-					if err != nil {
-						return
-					}
-					sim.touch()
-					sim.dispatchAudio(pkt)
-				}
+				forwardAudio(sim, remote, red.NegotiatedType(receiver.GetParameters().Codecs), room+"/"+user)
+				return
 			}
 			if remote.Kind() != webrtc.RTPCodecTypeVideo {
 				return

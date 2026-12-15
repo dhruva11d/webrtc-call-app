@@ -1,6 +1,7 @@
 package simulcast
 
 import (
+	"call-app/internal/red"
 	"encoding/json"
 	"log"
 	"maps"
@@ -284,8 +285,9 @@ func (r *simRegistry) askKeyframe(rid string, kind int, reason string) {
 	}
 }
 
-// dispatchAudio forwards one Opus packet from the publisher to every viewer that asked for audio.
-func (r *simRegistry) dispatchAudio(pkt *rtp.Packet) {
+// dispatchAudio forwards one audio packet from the publisher to every viewer that asked for audio, in the
+// form that viewer takes: with the previous frame beside it (redundant), or Opus alone.
+func (r *simRegistry) dispatchAudio(pkt *rtp.Packet, redundant bool) {
 	r.mu.RLock()
 	subs := make([]*simSub, 0, len(r.subs))
 	for _, s := range r.subs {
@@ -295,7 +297,13 @@ func (r *simRegistry) dispatchAudio(pkt *rtp.Packet) {
 	}
 	r.mu.RUnlock()
 	for _, s := range subs {
-		_ = s.audioWrite(pkt)
+		payload, ok := red.Convert(pkt.Payload, redundant, s.audioRED, s.opusPT)
+		if !ok {
+			continue
+		}
+		out := *pkt
+		out.Payload = payload
+		_ = s.audioWrite(&out)
 	}
 }
 

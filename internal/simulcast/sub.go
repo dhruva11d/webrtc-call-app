@@ -26,6 +26,8 @@ type simSub struct {
 	pc   *webrtc.PeerConnection
 
 	audioWrite func(*rtp.Packet) error // set before the viewer is registered, nil when it did not ask for audio
+	audioRED   bool                    // the viewer takes redundant audio
+	opusPT     uint8                   // the payload type the viewer uses for Opus
 	auto       atomic.Bool
 	adMu       sync.Mutex
 	ad         *adapt.LossAdapter

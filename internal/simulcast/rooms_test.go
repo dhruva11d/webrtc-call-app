@@ -245,8 +245,8 @@ func TestAudioReachesOnlyViewersThatAskedForIt(t *testing.T) {
 	withAudio := &simSub{audioWrite: func(*rtp.Packet) error { got++; return nil }}
 	videoOnly := &simSub{}
 	r.subs["a"], r.subs["b"] = withAudio, videoOnly
-	r.dispatchAudio(&rtp.Packet{})
-	r.dispatchAudio(&rtp.Packet{})
+	r.dispatchAudio(&rtp.Packet{}, false)
+	r.dispatchAudio(&rtp.Packet{}, false)
 	if got != 2 {
 		t.Fatalf("the audio viewer must get both packets, got %d", got)
 	}

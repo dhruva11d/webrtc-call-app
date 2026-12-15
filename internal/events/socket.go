@@ -6,6 +6,8 @@ import (
 	"errors"
 	"log"
 	"net/http"
+	"net/url"
+	"strings"
 	"time"
 
 	"github.com/gorilla/websocket"
@@ -65,20 +67,43 @@ type Server struct {
 	HelloWithin time.Duration
 	IdleAfter   time.Duration
 
+	// WebOrigins are the web pages, besides the server's own address, that may open a socket (for
+	// example the page on Vercel). Each is exactly scheme://host. A socket still needs a valid login.
+	WebOrigins []string
+
 	upgrader websocket.Upgrader
 	limit    *httpapi.Limiter
 }
 
 func NewServer(a Authenticator, store *calls.Store, hub *Hub) *Server {
-	return &Server{
+	s := &Server{
 		Auth: a, Calls: store, Hub: hub,
 		HelloWithin: 5 * time.Second,
 		IdleAfter:   35 * time.Second,
-		// No CheckOrigin: the default accepts a missing Origin (the app) and a matching one only.
-		upgrader: websocket.Upgrader{ReadBufferSize: 1024, WriteBufferSize: 1024},
-		limit:    httpapi.NewLimiter(60, 10*time.Second),
-		presence: make(chan presenceEvent, 1024),
+		upgrader:    websocket.Upgrader{ReadBufferSize: 1024, WriteBufferSize: 1024},
+		limit:       httpapi.NewLimiter(60, 10*time.Second),
+		presence:    make(chan presenceEvent, 1024),
 	}
+	s.upgrader.CheckOrigin = s.originAllowed
+	return s
+}
+
+// originAllowed accepts what the library's default accepts (no Origin, as from the phone app, or the
+// server's own address) and, besides that, only the pages listed in WebOrigins.
+func (s *Server) originAllowed(r *http.Request) bool {
+	origin := r.Header.Get("Origin")
+	if origin == "" {
+		return true
+	}
+	if u, err := url.Parse(origin); err == nil && strings.EqualFold(u.Host, r.Host) {
+		return true
+	}
+	for _, allowed := range s.WebOrigins {
+		if strings.EqualFold(origin, allowed) {
+			return true
+		}
+	}
+	return false
 }
 
 // ServeHTTP is GET /v1/events.

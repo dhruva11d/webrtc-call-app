@@ -1,6 +1,7 @@
 package bwe
 
 import (
+	"call-app/internal/red"
 	"errors"
 	"fmt"
 	"log"
@@ -72,13 +73,12 @@ func NewRig() (*Rig, error) {
 	if err := m.RegisterDefaultCodecs(); err != nil {
 		return nil, err
 	}
+	if err := red.Register(m); err != nil {
+		return nil, err
+	}
 	ir := &interceptor.Registry{}
 	controller, err := cc.NewInterceptor(func() (cc.BandwidthEstimator, error) {
-		return gcc.NewSendSideBWE(
-			gcc.SendSideBWEInitialBitrate(bweInitial),
-			gcc.SendSideBWEMinBitrate(bweMin),
-			gcc.SendSideBWEMaxBitrate(bweMax),
-		)
+		return gcc.NewSendSideBWE(estimatorOptions(bweInitial)...)
 	})
 	if err != nil {
 		return nil, err
@@ -119,5 +119,15 @@ func TakeEstimator(ch <-chan cc.BandwidthEstimator) (cc.BandwidthEstimator, erro
 		return e, nil
 	case <-time.After(time.Second):
 		return nil, errors.New("bandwidth estimator was not created")
+	}
+}
+
+func estimatorOptions(initial int) []gcc.Option {
+	return []gcc.Option{
+		gcc.SendSideBWEInitialBitrate(initial),
+		gcc.SendSideBWEMinBitrate(bweMin),
+		gcc.SendSideBWEMaxBitrate(bweMax),
+		// The sender already spaced these packets. The default pacer queues them here, where the estimator cannot see the delay.
+		gcc.SendSideBWEPacer(gcc.NewNoOpPacer()),
 	}
 }

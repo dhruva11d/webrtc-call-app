@@ -1,6 +1,7 @@
 package rtc
 
 import (
+	"call-app/internal/red"
 	"fmt"
 	"log"
 	"net"
@@ -35,6 +36,9 @@ func NewAPI(opts Options) *webrtc.API {
 	}
 	m := &webrtc.MediaEngine{}
 	if err := m.RegisterDefaultCodecs(); err != nil {
+		log.Fatal(err)
+	}
+	if err := red.Register(m); err != nil {
 		log.Fatal(err)
 	}
 	ir := &interceptor.Registry{}

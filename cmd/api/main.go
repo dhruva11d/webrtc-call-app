@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"strings"
 	"time"
 
 	"call-app/internal/auth"
@@ -48,6 +49,7 @@ func main() {
 	publicIP := flag.String("public-ip", "", "public IP phones should send media to, when behind NAT")
 	viewerPorts := flag.String("viewer-udp-ports", "", "UDP port range for viewers, for example 50001-50100")
 	logDir := flag.String("log-dir", "calllogs", "directory where phones upload call logs")
+	webOrigins := flag.String("web-origins", os.Getenv("WEB_ORIGINS"), "comma-separated web pages, besides this server's own address, that may open the events socket, for example https://calls.vercel.app")
 	flag.Parse()
 
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
@@ -82,6 +84,12 @@ func main() {
 	store, hub := calls.NewStore(pool), events.NewHub()
 	callEvents := events.NewServer(service, store, hub)
 	callEvents.Push = ringer(deviceService)
+	for _, o := range strings.Split(*webOrigins, ",") {
+		if o = strings.TrimSpace(o); o != "" {
+			callEvents.WebOrigins = append(callEvents.WebOrigins, strings.TrimRight(o, "/"))
+			log.Printf("api: web page %s may open the events socket", o)
+		}
+	}
 	stop, release := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer release()
 	var rooms events.RoomCloser

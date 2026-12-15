@@ -1,6 +1,7 @@
 package simulcast
 
 import (
+	"call-app/internal/red"
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
@@ -81,8 +82,13 @@ func SubscribeHandler(auth *roomauth.Auth) http.HandlerFunc {
 		}
 
 		var audioTrack *webrtc.TrackLocalStaticRTP
+		opusPT, redundant := red.Offered(offer.SDP)
 		if strings.Contains(offer.SDP, "m=audio") {
-			audioTrack, err = webrtc.NewTrackLocalStaticRTP(webrtc.RTPCodecCapability{MimeType: webrtc.MimeTypeOpus, ClockRate: 48000, Channels: 2, SDPFmtpLine: "minptime=10;useinbandfec=1"}, "audio", "sim-sub")
+			audio := webrtc.RTPCodecCapability{MimeType: webrtc.MimeTypeOpus, ClockRate: 48000, Channels: 2, SDPFmtpLine: "minptime=10;useinbandfec=1"}
+			if redundant {
+				audio = red.Capability
+			}
+			audioTrack, err = webrtc.NewTrackLocalStaticRTP(audio, "audio", "sim-sub")
 			if err == nil {
 				var audioSender *webrtc.RTPSender
 				if audioSender, err = pc.AddTrack(audioTrack); err == nil {
@@ -108,6 +114,7 @@ func SubscribeHandler(auth *roomauth.Auth) http.HandlerFunc {
 		sub := &simSub{id: hex.EncodeToString(buf), room: room, reg: sim, pc: pc, est: est, shaper: rig.Shaper, mux: rig.Mux, done: make(chan struct{}), mime: capab.MimeType}
 		if audioTrack != nil {
 			sub.audioWrite = audioTrack.WriteRTP
+			sub.audioRED, sub.opusPT = redundant, opusPT
 		}
 		sub.sel = &selector{
 			target:      layer,

@@ -4,6 +4,8 @@ param(
   [Parameter(Mandatory)][string]$Server,
   [Parameter(Mandatory)][ValidatePattern('^[A-Za-z0-9.-]+$')][string]$Domain,
   [Parameter(Mandatory)][string]$Key,
+  # Web pages hosted elsewhere (for example Vercel) that may open the events socket: https://a.vercel.app,https://b.example
+  [ValidatePattern('^(https://[A-Za-z0-9.-]+(,https://[A-Za-z0-9.-]+)*)?$')][string]$WebOrigin = '',
   # arm64 for the Ampere A1 shape, amd64 for the E2.1.Micro shape.
   [ValidateSet("arm64", "amd64")][string]$Arch = "arm64"
 )
@@ -40,7 +42,7 @@ if (Test-Path $firebase) {
 }
 
 # Windows line endings would stop bash.
-ssh -i $Key $Server ('sed -i ''s/\r$//'' call-upload/setup.sh call-upload/call-app.service call-upload/Caddyfile && sudo bash call-upload/setup.sh ' + $Domain)
+ssh -i $Key $Server ('sed -i ''s/\r$//'' call-upload/setup.sh call-upload/call-app.service call-upload/Caddyfile && sudo bash call-upload/setup.sh ' + $Domain + ' ''' + $WebOrigin + '''')
 if ($LASTEXITCODE -ne 0) { throw "setup on the server failed: read the lines above" }
 Write-Host ""
 Write-Host "Server: https://$Domain"

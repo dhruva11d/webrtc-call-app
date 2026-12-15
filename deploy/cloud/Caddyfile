@@ -1,5 +1,22 @@
 # setup.sh replaces CALL_DOMAIN. Caddy gets and renews the certificate by itself, and sets
 # X-Forwarded-For, which the server uses to limit each person separately.
 CALL_DOMAIN {
-	reverse_proxy 127.0.0.1:8099
+	# The call server. The web app must be on this same address: the server accepts no other web origin.
+	@api path /v1/* /simulcast* /call-log /metrics
+	handle @api {
+		reverse_proxy 127.0.0.1:8099
+	}
+
+	# The web app's files, put here by its own deploy script.
+	handle {
+		root * /var/www/call-web
+		header {
+			X-Content-Type-Options nosniff
+			Referrer-Policy no-referrer
+			Permissions-Policy "camera=(self), microphone=(self)"
+			Content-Security-Policy "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; media-src 'self' blob:; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'"
+		}
+		try_files {path} {path}.html {path}/index.html
+		file_server
+	}
 }

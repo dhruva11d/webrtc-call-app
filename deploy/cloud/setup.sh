@@ -2,7 +2,7 @@
 # Runs on the Ubuntu VM; deploy.ps1 uploads this folder and starts it. Safe to run again: secrets and
 # the database are kept, the program is replaced and restarted.
 set -euo pipefail
-domain="${1:?usage: setup.sh DOMAIN}"
+domain="${1:?usage: setup.sh DOMAIN [WEB_ORIGINS]}"
 here="$(dirname "$(readlink -f "$0")")"
 export DEBIAN_FRONTEND=noninteractive
 
@@ -52,7 +52,12 @@ if [ ! -f /etc/call-app.env ]; then
 fi
 
 public_ip="$(curl -4 -sSf --max-time 10 https://api.ipify.org)"
-printf 'DOMAIN=%s\nPUBLIC_IP=%s\n' "$domain" "$public_ip" >/etc/call-app.net
+# Web pages (besides this server's own address) allowed to open the events socket. Left out, the old list stays.
+web_origins="${2:-}"
+if [ -z "$web_origins" ] && [ -f /etc/call-app.net ]; then
+  web_origins="$(sed -n 's/^WEB_ORIGINS=//p' /etc/call-app.net)"
+fi
+printf 'DOMAIN=%s\nPUBLIC_IP=%s\nWEB_ORIGINS=%s\n' "$domain" "$public_ip" "$web_origins" >/etc/call-app.net
 
 install -d -m 755 /opt/call-app
 install -d -m 750 -o callapp -g callapp /opt/call-app/db

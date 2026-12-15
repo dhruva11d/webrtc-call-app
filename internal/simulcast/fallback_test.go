@@ -1,6 +1,7 @@
 package simulcast
 
 import (
+	"math"
 	"testing"
 	"time"
 
@@ -84,5 +85,74 @@ func TestAPublisherReconnectingWhileAViewerWaitsForAKeyframeDoesNotDeadlock(t *t
 		case <-time.After(3 * time.Second):
 			t.Fatal("deadlock between a keyframe request and a publisher reconnecting")
 		}
+	}
+}
+
+func setFPS(l *simLayer, fps float64, now time.Time) {
+	l.fpsBits.Store(math.Float64bits(fps))
+	l.lastPacket.Store(now.UnixNano())
+}
+
+// A browser with a weak uplink may not switch the biggest picture off but let a few frames of it through. A viewer
+// kept on it sees a frozen picture, although packets keep arriving.
+func TestAViewerIsMovedOffALayerThatOnlyTricklesAndBackWhenItKeepsUp(t *testing.T) {
+	r, sub, _ := oneViewer("f", "q", "h", "f")
+	now := time.Now()
+	setFPS(r.layers["q"], 30, now)
+	setFPS(r.layers["h"], 30, now)
+	setFPS(r.layers["f"], 30, now)
+	r.dispatch("f", mk(1, 100, keyPayload))
+	if sub.sel.currentLayer() != "f" {
+		t.Fatalf("a healthy f must be shown, current %q", sub.sel.currentLayer())
+	}
+
+	setFPS(r.layers["f"], 2, now)
+	r.judge(r.layers["f"], now)
+	r.dispatch("h", mk(10, 200, keyPayload))
+	if sub.sel.currentLayer() != "h" {
+		t.Fatalf("f is starved: the viewer must be moved to h, current %q", sub.sel.currentLayer())
+	}
+
+	// Back at full rate: not at once, only after it has kept up for starvedRecover.
+	setFPS(r.layers["f"], 30, now)
+	r.judge(r.layers["f"], now)
+	r.dispatch("f", mk(2, 300, keyPayload))
+	if sub.sel.currentLayer() != "h" {
+		t.Fatalf("one good reading must not bring the viewer back, current %q", sub.sel.currentLayer())
+	}
+	later := now.Add(starvedRecover)
+	r.judge(r.layers["f"], later)
+	r.dispatch("f", mk(3, 400, keyPayload))
+	if sub.sel.currentLayer() != "f" {
+		t.Fatalf("f kept up: the viewer must return, current %q", sub.sel.currentLayer())
+	}
+}
+
+func TestNothingIsStarvedWhenTheCameraItselfIsSlow(t *testing.T) {
+	r, _, _ := oneViewer("f", "q", "h", "f")
+	now := time.Now()
+	for _, rid := range []string{"q", "h"} {
+		setFPS(r.layers[rid], 8, now)
+	}
+	setFPS(r.layers["f"], 2, now)
+	r.judge(r.layers["f"], now)
+	if r.layers["f"].starved.Load() {
+		t.Fatal("with the best layer at 8 fps nothing can be told: f must not be starved")
+	}
+}
+
+func TestFramesAreCountedPerWindow(t *testing.T) {
+	var l simLayer
+	start := time.Now()
+	for i := range 30 {
+		if l.countFrame(true, start.Add(time.Duration(i)*30*time.Millisecond)) {
+			t.Fatalf("window completed too early at packet %d", i)
+		}
+	}
+	if !l.countFrame(false, start.Add(frameWindow)) {
+		t.Fatal("window must complete after frameWindow")
+	}
+	if got := l.fps(); math.Abs(got-30) > 0.5 {
+		t.Fatalf("fps = %.1f, want about 30", got)
 	}
 }

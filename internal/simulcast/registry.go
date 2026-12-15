@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"log"
 	"maps"
+	"math"
 	"net/http"
 	"regexp"
 	"slices"
@@ -31,6 +32,32 @@ type simLayer struct {
 	lastViewerPLI             atomic.Int64  // unix nanoseconds of the last viewer PLI forwarded to the publisher
 	lastPacket                atomic.Int64  // unix nanoseconds of the last packet handed to viewers
 	onKeyframe                func()        // replaces the RTCP write in tests
+
+	// Frames are counted by the layer's own goroutine only; the rest is read by the other layers' goroutines.
+	windowStart  time.Time
+	windowFrames int
+	fpsBits      atomic.Uint64 // frames per second over the last full window, as float64 bits
+	starved      atomic.Bool   // sends far fewer frames than the best layer: viewers must not be kept on it
+	goodSince    atomic.Int64  // unix nanoseconds since which a starved layer has kept up; 0 = not yet
+}
+
+func (l *simLayer) fps() float64 { return math.Float64frombits(l.fpsBits.Load()) }
+
+// countFrame counts a packet of this layer and reports whether a window of frames has just been completed.
+func (l *simLayer) countFrame(marker bool, now time.Time) bool {
+	if l.windowStart.IsZero() {
+		l.windowStart = now
+	}
+	if marker {
+		l.windowFrames++
+	}
+	elapsed := now.Sub(l.windowStart)
+	if elapsed < frameWindow {
+		return false
+	}
+	l.fpsBits.Store(math.Float64bits(float64(l.windowFrames) / elapsed.Seconds()))
+	l.windowStart, l.windowFrames = now, 0
+	return true
 }
 
 func (l *simLayer) requestKeyframe() {
@@ -308,7 +335,44 @@ func (r *simRegistry) dispatchAudio(pkt *rtp.Packet, redundant bool) {
 }
 
 // A layer silent this long is not being sent: an encoder switches layers off when its uplink or CPU cannot carry them.
-const layerSilent = 2 * time.Second
+const layerSilent = time.Second
+
+const (
+	// frameWindow is how long frames are counted to know a layer's frame rate.
+	frameWindow = time.Second
+	// A browser whose uplink is too weak for the biggest picture does not always stop it: it may let a few frames
+	// through. A viewer kept on such a layer sees a frozen picture, so a layer under this share of the best layer's
+	// frame rate counts as not sent. Below minBestFPS nothing can be told (the camera itself may be slow).
+	starvedShare = 0.4
+	minBestFPS   = 15.0
+	// starvedRecover is how long a starved layer must keep up before viewers may return to it.
+	starvedRecover = 3 * time.Second
+)
+
+// judge decides whether layer is starved. It runs when the layer completes a window of frames, with r.mu held.
+func (r *simRegistry) judge(layer *simLayer, now time.Time) {
+	best := 0.0
+	for _, l := range r.layers {
+		if now.UnixNano()-l.lastPacket.Load() < int64(layerSilent) {
+			best = max(best, l.fps())
+		}
+	}
+	if best >= minBestFPS && layer.fps() < starvedShare*best {
+		layer.starved.Store(true)
+		layer.goodSince.Store(0)
+		return
+	}
+	if !layer.starved.Load() {
+		return
+	}
+	since := layer.goodSince.Load()
+	switch {
+	case since == 0:
+		layer.goodSince.Store(now.UnixNano())
+	case now.UnixNano()-since >= int64(starvedRecover):
+		layer.starved.Store(false)
+	}
+}
 
 var layersBySize = [...]string{"q", "h", "f"}
 
@@ -339,10 +403,13 @@ func (r *simRegistry) dispatch(rid string, pkt *rtp.Packet) {
 	layer := r.layers[rid]
 	if layer != nil {
 		layer.lastPacket.Store(now)
+		if layer.countFrame(pkt.Marker, time.Unix(0, now)) {
+			r.judge(layer, time.Unix(0, now))
+		}
 	}
 	for i, id := range layersBySize {
 		if l := r.layers[id]; l != nil {
-			sending[i] = now-l.lastPacket.Load() < int64(layerSilent)
+			sending[i] = now-l.lastPacket.Load() < int64(layerSilent) && !l.starved.Load()
 		}
 	}
 	subs := make([]*simSub, 0, len(r.subs))

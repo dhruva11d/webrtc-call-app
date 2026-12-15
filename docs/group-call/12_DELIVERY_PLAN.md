@@ -1,0 +1,122 @@
+# 12 Delivery plan, gates and risks
+
+How the work is cut up, in what order, and what must be true before the next step. Same habit as the 1:1 product
+(`../PRODUCT_DESIGN.md` section 15): each step ends with a **gate** with numbers.
+
+## 1. Working agreement
+- You decide scope and accept gates. I do the work and give evidence (`CLAUDE.md` rule 4). You make the commits
+  (`CLAUDE.md` memory: "I give commit messages, you commit").
+- Three repositories, one branch per milestone in each: `group/G2-media-downlink` and so on. A milestone merges when
+  its gate is passed.
+- Tests come first (red), then code (green), then the break check (`11` section 8).
+- Nothing is deployed until you say so; the deploy commands are given to you.
+- A change to scope, a use case or a decision is written in the documents and the traceability matrix **before** it is
+  coded (change control, section 7).
+
+## 2. Milestones
+
+| Gate | Name | What is built | Exit numbers (all must hold) | Size* |
+|---|---|---|---|---|
+| **G0** | Proofs | Throwaway spikes: (a) Pion answers an offer of 10 audio + 10 video receive-only m-lines and sends a different source in each; (b) `flutter_webrtc` 1.7.0 builds that offer, maps tracks by `mid`, shows 3 to 9 videos, and turns simulcast encodings on and off; same in Chrome; (c) the audio level extension is read on the server; (d) Opus silence suppression with redundant audio; (e) E2EE: a phone and a browser exchange frame-encrypted video through the server, keyframes are still found, layers still switch, RED and DTX behave, and the exact frame format is written down (`16`); (f) ICE-TCP with Pion, Chrome and the phone (`17`); (g) only if TURN is wanted: sharing port 443 with Caddy and the same-machine path on Oracle | A spike report with a go or no-go on option B (`04` section 4), on E2EE (`16`) and on the TCP path (`17`); T-MEDIA-01 passes on the lab page; T-AUD-01 first result | 6 to 7 days (was 3 to 4) |
+| **G1** | Foundation (no media) | Migration `0003`; group store (start, accept, invite, join, leave, drop, host handover, seats, blocks); admission cap; sweeper rules; protocol messages with capabilities; snapshot with version; contract fixtures; detectors M24 to M28 | T-DATA, T-STORE, T-PROTO, T-COMP-01/02, T-SEC-05 green; `validate.js` clean; 1:1 regression green | 6 to 8 days |
+| **G2** | Media topology | Downlink with 10 slots; `simulcast-down`, `simulcast-want` (basic); group tickets; room capacity 10; per-participant presence; restart recovery for groups; headless clients | T-MEDIA-01/02/05, T-STORE-08, T-SEC-02 green; lab page shows 10 people | 7 to 9 days |
+| **G2a** | TCP path (ICE-TCP) | A TCP media port on the server (`TCP_MEDIA_PORT`); TCP candidates; allocator factor 0.6 for TCP viewers; `MAX_TCP_PEERS`; `path` in the stats line and the "Limited network" banner; firewall rule (the Oracle console entry is yours to add) | T-NET-01, T-NET-02, T-NET-03 green; a call connects with UDP blocked on this PC | 3 to 4 days |
+| **G3** | Speaker, allocator, gating | Audio level extension; detector; `call.speaking`; the allocator; layer gating and `media.layers`; silence suppression | T-SPK, T-ALLOC, T-MEDIA-03, T-AUD-01 green; speaker delay under 1 s | 5 to 6 days |
+| **G4** | Web app | Pure modules (layout, participants, tracker, want); group screens; join page; e2e | T-LAY-01/02, T-E2E-01 to 06, T-COMP-04, T-SEC-09 green; web deployed to Vercel only on your word | 8 to 10 days |
+| **G5** | Android app | The same modules in Dart; screens; foreground service changes; push for groups; device tests | T-LAY-01/02 (Dart), device walkthrough steps 1 to 5 pass on 2 phones | 10 to 12 days |
+| **G6** | Host and link | Remove, end for all, handover, link (make, reset, off), join by link on both apps, App Link | T-STORE-05, T-LINK-01, T-SEC-01/03/04/07/08/10, T-HOST-02, T-E2E-07/08 green; walkthrough steps 6, 7, 10 | 5 to 6 days |
+| **G6a** | End-to-end encryption | Migration `0004`; device keys; key relay messages; key leader, epochs and rekey on leave, remove and drop; frame encryption in both apps; lock states, "Can't decrypt", security code and key-change warning; flag `E2EE_CALLS`; detector M30 | T-E2EE-01 to T-E2EE-10 green; phone and browser decrypt each other; a removed person cannot decrypt later frames; each of `10` K1 to K7 has a passing test; your own read of the key-handling code | 11 to 14 days |
+| **G7** | Hardening | The load tool; load and chaos runs; tuning of speaker, allocator and the cap from measurements; security review; accessibility; stats polish | T-LOAD-01..06, T-CHAOS-01..03, T-SEC-06, T-DEV-02/03, T-A11Y-01; NFR table in `03` filled with measured numbers | 6 to 8 days |
+| **G7a** | TURN over TLS on 443 (optional) | Only if the tests in `17` section 6 show a network you care about: TURN inside `cmd/api`, restricted relay, short credentials, port 443 shared with Caddy, `ice_servers` in the media block | T-NET-04, T-NET-05, T-NET-06 green; the web page and the relay both work on 443 | 6 to 8 days |
+| **G8** | Release | Deploy rehearsal and rollback rehearsal; canary with you; old-APK check; documents merged (`RUNBOOK.md`, `PROTOCOL.md`); release notes | T-OPS-01, T-COMP-03, walkthrough all steps; PRD release criteria (`01` section 11) all ticked | 2 to 3 days |
+
+*Size is **focused working days with AI help, plus or minus 40%**. It is the least certain number in this plan. About
+69 to 87 days in total with end-to-end encryption and the TCP path (75 to 95 if TURN over TLS on 443 is also built); at part-time pace that is roughly 14 to 18 calendar weeks. Before ADR 22 and 23 it was 52 to 66. G0 exists to shrink the
+uncertainty of G2 early.
+
+## 3. Order and what can run together
+```
+G0 --------------------------+
+G1 (independent of media) ---+--> G2 --> G3 --> G4 (web) ----+--> G6 --> G7 --> G8
+                                                  \--> G5 (phone, overlaps G4) -/
+```
+- G1 can start while G0 runs: it has no media in it.
+- The critical path is G0 -> G2 -> G3 -> G5 -> G7. Anything that delays the downlink delays the release.
+- G4 (web) comes before G5 (phone): the browser is faster to iterate on and proves the rules first.
+- G2a (TCP path) follows G2 because it needs the media endpoints. G6a (E2EE) follows G6 because rekey needs remove, leave and host
+  handover. G7a is optional and starts only after you have read the network tests (`17` section 6).
+- If G0-e fails (no common frame format between phone and browser), groups ship **without** E2EE and ADR 6 stays in force until it
+  is solved; nothing else in the plan changes.
+- If G0 says no to option B, G2 changes to the fallback (option A, 6 people) and the plan above shrinks by about 4
+  days in G2 and keeps the rest.
+
+## 4. Work breakdown (what each gate contains, so it can become task briefs)
+- **G1:** 1 migration and its tests; 2 store: start group; 3 accept and decline; 4 invite and upgrade; 5 leave, drop and
+  handover; 6 seats; 7 admission; 8 sweeper rules; 9 messages and `hello` capabilities; 10 snapshot and version; 11
+  `update_required`; 12 contract fixtures; 13 detectors; 14 documents merged into `PROTOCOL.md` draft.
+- **G2:** 1 downlink handler and slot answer; 2 per-slot selectors; 3 `simulcast-want` (basic: tiers to layers); 4 tickets
+  and `watch`; 5 capacity and presence per participant; 6 recovery; 7 headless client helper; 8 lab page.
+- **G3:** 1 extension registration and parsing; 2 detector and tests; 3 `call.speaking`; 4 allocator; 5 gating and
+  `media.layers`; 6 silence suppression flag; 7 stats change for suppression.
+- **G4:** 1 pure modules and vectors; 2 media session with the downlink; 3 screens; 4 pin, All people, self view; 5 add
+  person and join page; 6 e2e; 7 accessibility pass.
+- **G5:** 1 Dart pure modules; 2 media session; 3 screens; 4 service and notification; 5 push for groups; 6 device runs.
+- **G6:** 1 host messages; 2 handover; 3 link; 4 both clients' host UI; 5 App Link; 6 security tests.
+- **G7:** 1 load tool; 2 runs and numbers; 3 tuning; 4 chaos; 5 review and fixes; 6 accessibility; 7 report.
+- **G2a:** 1 TCP mux and candidates; 2 allocator factor and the TCP cap; 3 path stat and banner; 4 firewall rule and the Oracle step; 5 tests.
+- **G6a:** 1 migration `0004` and key endpoints; 2 key relay messages; 3 identity keys and envelope code with vectors (Go, Dart, TS); 4 key
+  leader, epochs, rekey; 5 frame encryption wiring (phone, then browser); 6 lock states and the security code screen; 7 tests, break checks, detector M30.
+- **G7a:** 1 spike result review; 2 TURN inside `cmd/api`; 3 credentials and restrictions; 4 port 443 sharing; 5 clients pass `ice_servers`; 6 tests.
+- **G8:** 1 rehearsal; 2 canary; 3 docs; 4 release.
+
+## 5. Definition of ready (a task may start only if)
+- It has a task brief (goal, files, rules, acceptance tests, what not to touch) (`14`).
+- Its documents are current and the traceability rows exist.
+- The tests that will prove it are named.
+
+## 6. Definition of done (a task is done only if)
+- Tests written first, now green; the break check was done.
+- `node quality/validate.js` has 0 errors and 0 warnings.
+- Evidence is written down: what was run, what was not run, what proves it.
+- Documents updated; `quality/MISTAKES.md` updated for any mistake; traceability rows filled.
+- A second review pass was done by a different run (`14` section 5).
+- No secret in code, logs or the chat.
+
+## 7. Change control
+A change to a use case or requirement: edit `MEETING_USE_CASES.md` and `01_PRD.md`, add or change the `AC`, update
+`15_TRACEABILITY.md`, and add an ADR if a decision changes. Only then code. A change that grows the plan by more than
+2 days is shown to you first with the new total.
+
+## 8. Reports
+Each gate ends with `reports/Gx.md` (short): what was built, tests run, numbers measured against the gate, what was not
+run, mistakes found, risks that changed, and the commit messages for you.
+
+## 9. Risk register
+Likelihood and impact: L low, M medium, H high. "Early signal" is what tells us first.
+
+| Id | Risk | L | I | Mitigation | Early signal |
+|---|---|---|---|---|---|
+| R-01 | The free server cannot carry 10 people (CPU over 70%) | M | H | silence suppression, gating, last-N, fewer main tiles, lower limit, bigger machine (`03` section 4) | G3 headless numbers, G7 load |
+| R-02 | One downlink with 10 slots does not work in Pion or in the clients | M | H | G0 proof first; fallback option A with 6 people | G0 |
+| R-03 | `flutter_webrtc` 1.7.0 lacks a needed call (many transceivers, `setParameters`, renderers on weak phones) | M | H | G0 proof; small native patch in the plugin fork if needed; fewer slots as last resort | G0 |
+| R-04 | Pion behaviour differs from expectations (answers, SRTP cost, header extensions) | M | M | spikes; read the library source for the version in `go.mod` (do not assume) | G0, G2 |
+| R-05 | A weak browser or phone upload collapses (seen on 2026-12-15) | H | M | gating, starved-layer rule (done), `upload estimate` line | any call |
+| R-06 | Speaker detection flickers or misses | M | M | parameters in one table, real voice tests, configurable | G3 |
+| R-07 | Phone heat and battery with 3 decoders and 3-layer encoding | M | M | gating cuts encoding; measure; if bad, 2 layers on phones | G5 |
+| R-08 | Silence suppression changes the voice statistics or cuts speech starts | L | M | stats subtract silent concealment; T-AUD-01; flag to turn it off | G0, G3 |
+| R-09 | Scope creep toward "all of Teams" | H | M | PRD non-goals, change control (section 7) | any new request |
+| R-10 | The migration damages data | L | H | additive only; T-DATA-01/02; backup before the deploy | G1 |
+| R-11 | An old app stops working | L | H | capabilities, T-COMP-01/02/03; flag off | G1, G8 |
+| R-12 | App Links do not verify (certificate, domain file) | M | L | pasted-link box; test early on a phone | G6 |
+| R-13 | Oracle reclaims or limits the free VM | M | H | repeatable deploy script (exists), database backup routine (add in `13`), runbook | any time |
+| R-14 | A defect ships because one person and one AI did everything | M | H | gates, second review pass, tests first, security review, canary | every gate |
+| R-15 | Long AI sessions lose context and drift | H | M | documents are the source of truth; task briefs; one milestone per session; gate reports (`14`) | repeated mistakes |
+| R-16 | The browser page (Vercel) and the server disagree on origins or paths | M | L | the two new paths are added to `vercel.json` and the Caddyfile in G4; e2e on the real page | G4 |
+| R-17 | Calls with strangers via links (abuse) | L | M | host controls, link reset, rate limits, block list | after release |
+| R-18 | Phone and browser frame formats do not interoperate | M | H | G0-e before anything else is built; use the plugin's format on the browser side; if no common format, groups ship without E2EE (ADR 6 stays) | G0-e |
+| R-19 | RED or silence suppression break under frame encryption | M | M | G0-e; if RED cannot be used, E2EE calls run without it and rely on NACK | G0-e |
+| R-20 | Keys lost or wrong in a rekey race: black tiles | M | M | 10 s overlap, key request retry, T-E2EE-04/05, chaos test with leaves during joins | G6a |
+| R-21 | The TCP path hurts quality or the server | M | L | factor 0.6, `MAX_TCP_PEERS`, `path` metric, alert on TCP share | G2a |
+| R-22 | Port 443 cannot be shared with Caddy, or the same-machine relay path fails on Oracle | M | M | G0-g; L2 is optional | G0 |
+| R-23 | People read the lock as stronger than it is (a lying server) | L | M | the lock comes only from this app's proof; security code; plain words in the privacy text | G6a |
+| R-24 | Home-made or wrongly used cryptography | L | H | platform primitives only, shared vectors, security review and your read before G6a passes (`14`) | G6a |

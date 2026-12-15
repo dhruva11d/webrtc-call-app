@@ -31,7 +31,8 @@ How the work is cut up, in what order, and what must be true before the next ste
 | **G8** | Release | Deploy rehearsal and rollback rehearsal; canary with you; old-APK check; documents merged (`RUNBOOK.md`, `PROTOCOL.md`); release notes | T-OPS-01, T-COMP-03, walkthrough all steps; PRD release criteria (`01` section 11) all ticked | 2 to 3 days |
 
 **G0 status (2026-12-15, `reports/G0.md`):** done for the server (Pion with Pion clients) and for Chrome: G0-a, G0-b web, G0-c, G0-d, G0-f.
-Open: G0-b phone, G0-c/d/f on the phone, G0-e (the frame format between phone and browser), and G0-g (optional).
+G0-e web half is done (the browser format, the clear bytes, 30 bytes, keyframes, layers, DTX, RED, rekey; `reports/G0.md`).
+Open: G0-b phone, G0-c/d/f on the phone, **G0-e phone half (the plugin's native encryptor against the browser worker; G6a must not start before it passes)**, and G0-g (optional).
 
 *Size is **focused working days with AI help, plus or minus 40%**. It is the least certain number in this plan. About
 69 to 87 days in total with end-to-end encryption and the TCP path (75 to 95 if TURN over TLS on 443 is also built); at part-time pace that is roughly 14 to 18 calendar weeks. Before ADR 22 and 23 it was 52 to 66. G0 exists to shrink the
@@ -117,7 +118,7 @@ Likelihood and impact: L low, M medium, H high. "Early signal" is what tells us 
 | R-16 | The browser page (Vercel) and the server disagree on origins or paths | M | L | the two new paths are added to `vercel.json` and the Caddyfile in G4; e2e on the real page | G4 |
 | R-17 | Calls with strangers via links (abuse) | L | M | host controls, link reset, rate limits, block list | after release |
 | R-18 | Phone and browser frame formats do not interoperate | M | H | G0-e before anything else is built; use the plugin's format on the browser side; if no common format, groups ship without E2EE (ADR 6 stays) | G0-e |
-| R-19 | RED or silence suppression break under frame encryption | M | M | G0-e; if RED cannot be used, E2EE calls run without it and rely on NACK | G0-e |
+| R-19 | RED or silence suppression break under frame encryption | M | M | G0-e web: silence suppression and audio level are fine; **RED cannot be converted per viewer** (the server cannot read it), so E2EE calls run without RED and rely on NACK (decision E-5); revisit after the phone test on a lossy network | G0-e |
 | R-20 | Keys lost or wrong in a rekey race: black tiles | M | M | 10 s overlap, key request retry, T-E2EE-04/05, chaos test with leaves during joins | G6a |
 | R-21 | The TCP path hurts quality or the server | M | L | factor 0.6, `MAX_TCP_PEERS`, `path` metric, alert on TCP share | G2a |
 | R-22 | Port 443 cannot be shared with Caddy, or the same-machine relay path fails on Oracle | M | M | G0-g; L2 is optional | G0 |
@@ -126,3 +127,4 @@ Likelihood and impact: L low, M medium, H high. "Early signal" is what tells us 
 | R-25 | A Chrome publisher ignores a keyframe request that comes soon after the previous one; a server that asks once then waits about 3 s for the viewer's own retry (measured in G0-b) | H | M | the server repeats the request every 300 ms until the keyframe arrives, for up to about 2 s (measured: 0.4 s instead of 3 s); keep the 1.5 s gap only for requests that come from viewers; T-MEDIA-08; check the 1:1 path and the phone | G2, G3 |
 | R-26 | Forwarding a publisher's RTP header extensions to a viewer with many lines stops reception after about 2 s (measured in G0-b) | M | H | the forward path clears every publisher extension; T-MEDIA-06 | G2 |
 | R-27 | Chrome pads the top layer with packets that have no payload (96% of its packets with synthetic video, 55% with the fake camera); they fake a live layer and waste downlink | M | M | ignore packets without payload in the liveness and rate checks and do not forward them; T-MEDIA-07; measure with a real camera | G2, G3 |
+| R-28 | A new key reaches a receiver after a sender started using it: frozen picture for the whole delay and at least about 3 s | M | M | make before break: install epoch+1 at once, use it after `KEY_SWITCH_DELAY` (1 s, decision E-6); key request retry; T-E2EE-04/05 measure the longest frame gap | G6a |

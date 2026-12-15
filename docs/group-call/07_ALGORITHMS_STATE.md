@@ -56,8 +56,8 @@ if active: lastActiveAt = now
 level  = mean over the last 2 s of (127 - L) for voiced frames, else 0
 ```
 **G0-c and G0-d (Chrome):** `V` is 1 on every packet, silent ones too, unless silence suppression is on, so `L <= L_ON` is what decides; `V` only helps when
-suppression is on. With suppression a silent person sends about 4 packets per second (about 10 with RED on top), so the window counts **no packets as
-silence**; it does not take a share of the packets that happened to arrive.
+suppression is on. With suppression a silent person sends 4 to 9 packets per second (the same with RED or encryption on top; re-measured in G0-e), so the window counts **no packets as
+silence**; it does not take a share of the packets that happened to arrive. The level is read from the RTP header, so frame encryption does not change this (G0-e: read on 1,061 of 1,062 packets).
 **Dominant speaker:**
 ```
 candidate = person with active = true and the highest level (ties: the current dominant, then the smaller seat)

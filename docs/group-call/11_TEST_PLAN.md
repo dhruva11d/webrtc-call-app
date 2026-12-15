@@ -183,15 +183,16 @@ A rule counts as tested only when: the test fails if the rule is removed or chan
 says the rule in plain words (as the existing tests do), and the AC id is in the test's comment.
 
 ## 9. Tests for end-to-end encryption and network reach (ADR 22 and 23)
-A small Go helper that writes and reads the frame format (test only) is made in G0-e, once the format is known from the plugin.
-Shared vectors: `testdata/e2ee_vectors.json`, read by the Go, Dart and TypeScript tests.
+The Go helper that writes and reads the frame format (test only) exists in first form in `spikes/g0/e2ee_test.go` (G0-e): `sealFrame`, `openFrame`, a vector made with
+Node's OpenSSL, and the keyframe test on 4,000 encrypted frames (0 wrong with the clear bytes, 2,005 wrong without). It moves to `internal/` with T-E2EE-01 at G2.
+Shared vectors: `testdata/e2ee_vectors.json`, read by the Go, Dart and TypeScript tests; the phone's native encryptor must read the same vector (G0-e phone half).
 
 | Id | Test | Level | Gate |
 |---|---|---|---|
 | T-E2EE-01 | the selector gets packets whose payload is random after the first bytes: keyframes are still found, layers still switch, nothing is rejected | unit (Go) | G0-e, G2 |
 | T-E2EE-02 | key envelope: round trip; wrong receiver, changed additional data, wrong epoch, bad signature all fail | unit x3 | G6a |
 | T-E2EE-03 | a scripted encrypted call: everything the server sent, stored (database dump) and logged holds no call key and no private key | integration | G6a |
-| T-E2EE-04 | rekey on leave, remove and drop: a headless client with the old key cannot decrypt frames of the new epoch; the others can | media | G6a |
+| T-E2EE-04 | rekey on leave, remove and drop: a headless client with the old key cannot decrypt frames of the new epoch; the others can; **no remaining person has a gap between frames over 500 ms** (G0-e: a key that arrived late froze the picture for 3 s or more) | media | G6a |
 | T-E2EE-05 | join: a new person gets the key within NFR-31 and sees media (3 browsers) | e2e | G6a |
 | T-E2EE-06 | no downgrade: an app without the capability is refused `e2ee_required`; the lock shows only after local proof | integration + unit | G6a |
 | T-E2EE-07 | key change warning; the security code is the same on every device | e2e | G6a |

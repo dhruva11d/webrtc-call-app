@@ -8,12 +8,14 @@ package main
 
 import (
 	_ "embed"
+	"encoding/hex"
 	"encoding/json"
 	"flag"
 	"fmt"
 	"log"
 	"net"
 	"net/http"
+	"os"
 	"strconv"
 	"strings"
 	"sync"
@@ -37,6 +39,12 @@ const (
 
 //go:embed lab.html
 var labPage []byte
+
+//go:embed e2ee_worker.js
+var e2eeWorker []byte
+
+// pluginWorker is the plugin's own browser cryptor compiled with the Dart SDK (see docs/group-call/reports/G0.md); it is read per request.
+var pluginWorker = flag.String("pluginworker", "", "path of the compiled flutter_webrtc browser worker (e2ee.worker.dart.js)")
 
 // tcpAddr switches the lab to ICE-TCP only (G0-f with a real browser): no UDP candidate exists, so the client must use TCP.
 var tcpAddr = flag.String("tcp", "", "listen address for ICE-TCP; when set the lab offers TCP candidates only")
@@ -82,15 +90,25 @@ type layerStat struct {
 	keyMs     int64
 }
 
+type audioSample struct {
+	PT  uint8  `json:"pt"`
+	Hex string `json:"hex"`
+}
+
 type audioStat struct {
-	Packets  uint64 `json:"packets"`
-	Levels   uint64 `json:"levels"`
-	Voiced   uint64 `json:"voiced"`
-	Quiet    uint64 `json:"quiet"`
-	QuietV   uint64 `json:"quietVoiced"`
-	MinLevel int    `json:"minLevel"`
-	MaxLevel int    `json:"maxLevel"`
-	Red      bool   `json:"red"`
+	Packets  uint64            `json:"packets"`
+	Bytes    uint64            `json:"bytes"`
+	RedOK    uint64            `json:"redParsed"`
+	RedFail  uint64            `json:"redFailed"`
+	PTs      map[string]uint64 `json:"payloadTypes"`
+	Samples  []audioSample     `json:"samples"`
+	Levels   uint64            `json:"levels"`
+	Voiced   uint64            `json:"voiced"`
+	Quiet    uint64            `json:"quiet"`
+	QuietV   uint64            `json:"quietVoiced"`
+	MinLevel int               `json:"minLevel"`
+	MaxLevel int               `json:"maxLevel"`
+	Red      bool              `json:"red"`
 }
 
 type publisher struct {
@@ -142,11 +160,12 @@ type slot struct {
 }
 
 type lab struct {
-	api  *webrtc.API
-	mu   sync.RWMutex
-	pubs map[int]*publisher
-	down *webrtc.PeerConnection
-	slot [slotCount]*slot
+	redDown atomic.Bool // the downlink carries RED audio: publishers' RED packets are forwarded unchanged
+	api     *webrtc.API
+	mu      sync.RWMutex
+	pubs    map[int]*publisher
+	down    *webrtc.PeerConnection
+	slot    [slotCount]*slot
 }
 
 func (l *lab) publisher(idx int) *publisher {
@@ -271,7 +290,8 @@ func (l *lab) handlePub(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	closeOnFailure(fmt.Sprintf("publisher %d", idx), pc)
-	pub := &publisher{idx: idx, pc: pc, layers: map[string]*layerStat{}, audio: audioStat{MinLevel: 255}}
+	pub := &publisher{idx: idx, pc: pc, layers: map[string]*layerStat{}, audio: audioStat{MinLevel: 255, PTs: map[string]uint64{}}}
+	opusPT, _ := red.Offered(offer.SDP)
 	l.mu.Lock()
 	if old := l.pubs[idx]; old != nil {
 		old.pc.Close()
@@ -298,6 +318,18 @@ func (l *lab) handlePub(w http.ResponseWriter, r *http.Request) {
 				}
 				pub.mu.Lock()
 				pub.audio.Packets++
+				pub.audio.Bytes += uint64(len(pkt.Payload))
+				pub.audio.PTs[strconv.Itoa(int(pkt.PayloadType))]++
+				if redType != 0 && pkt.PayloadType == redType {
+					if _, ok := red.Convert(pkt.Payload, true, false, opusPT); ok {
+						pub.audio.RedOK++
+					} else {
+						pub.audio.RedFail++
+					}
+				}
+				if len(pub.audio.Samples) < 4 && pub.audio.Packets > 60 && len(pkt.Payload) > 40 {
+					pub.audio.Samples = append(pub.audio.Samples, audioSample{pkt.PayloadType, hex.EncodeToString(pkt.Payload)})
+				}
 				if raw := pkt.GetExtension(uint8(id)); id != 0 && raw != nil {
 					var ext rtp.AudioLevelExtension
 					if ext.Unmarshal(raw) == nil {
@@ -316,7 +348,7 @@ func (l *lab) handlePub(w http.ResponseWriter, r *http.Request) {
 					}
 				}
 				pub.mu.Unlock()
-				if redType == 0 {
+				if (redType != 0) == l.redDown.Load() {
 					l.dispatchAudio(idx, pkt)
 				}
 			}
@@ -386,6 +418,11 @@ func (l *lab) handleDown(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	opus := webrtc.RTPCodecCapability{MimeType: webrtc.MimeTypeOpus, ClockRate: 48000, Channels: 2}
+	redDown := r.URL.Query().Get("red") == "1"
+	l.redDown.Store(redDown)
+	if redDown {
+		opus = red.Capability
+	}
 	vp8c := webrtc.RTPCodecCapability{MimeType: webrtc.MimeTypeVP8, ClockRate: 90000}
 	var slots [slotCount]*slot
 	for i := range slots {
@@ -552,6 +589,21 @@ func main() {
 	mux.HandleFunc("/down", l.handleDown)
 	mux.HandleFunc("/slot", l.handleSlot)
 	mux.HandleFunc("/stats", l.handleStats)
+	mux.HandleFunc("/e2ee.js", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/javascript")
+		w.Header().Set("Cache-Control", "no-store")
+		w.Write(e2eeWorker)
+	})
+	mux.HandleFunc("/plugin-worker.js", func(w http.ResponseWriter, r *http.Request) {
+		b, err := os.ReadFile(*pluginWorker)
+		if *pluginWorker == "" || err != nil {
+			http.Error(w, "start the lab with -pluginworker <compiled worker>", http.StatusNotFound)
+			return
+		}
+		w.Header().Set("Content-Type", "text/javascript")
+		w.Header().Set("Cache-Control", "no-store")
+		w.Write(b)
+	})
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		w.Header().Set("Cache-Control", "no-store")

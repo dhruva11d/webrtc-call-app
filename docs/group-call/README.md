@@ -101,7 +101,7 @@ Two kinds of items: choices I made for you (change them now, cheaply) and facts 
 | 10 | The cloud load test runs only with your go-ahead | `11` section 4, `13` R3 | you |
 | 11 | 1:1 calls are end-to-end encrypted too, and the security code screen is in the first release (`16` section 9, E-1 and E-2) | both yes | you |
 | 12 | An end-to-end encrypted call may be joined by link, shown "not verified" (E-3); encryption is on for every new call when both apps support it (E-4) | both yes | you |
-| 13 | Phone and browser can use one frame format for encryption | the plugin's own format, browser written to match | the G0-e proof; if it fails, groups ship without E2EE for now |
+| 13 | Phone and browser can use one frame format for encryption | the plugin's own format, browser written to match | the G0-e proof; if it fails, groups ship without E2EE for now. **Browser half proven (2026-12-15); the phone's native encryptor is still to be proven** |
 | 14 | TCP path on port 7881; TURN over TLS on 443 only after the real tests in `17` section 6 | as written | the G0-f and G0-g proofs, and you |
 | 15 | You add the Oracle console entry for the new TCP port (my scripts cannot and must not) | `13` section 14, step R6 | you |
 

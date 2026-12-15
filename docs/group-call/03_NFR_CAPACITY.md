@@ -60,7 +60,7 @@ marked *measured*; everything else is a stated assumption or an estimate with it
 | NFR | Requirement | Target |
 |---|---|---|
 | NFR-31 | Key delivery to a person joining an encrypted call | under 1 s typical, under 3 s at the 95th percentile (T-E2EE-05) |
-| NFR-32 | Extra bytes from encryption | about 30 bytes per frame (about +12 kbps per talking person); measured in G0-e and written into the model in section 7 |
+| NFR-32 | Extra bytes from encryption | exactly 30 bytes per frame (about +12 kbps per talking person); measured in G0-e (web) and written into the model in section 7 |
 | NFR-33 | Join over the TCP path | within 8 s (T-NET-03) |
 | NFR-34 | People on the TCP path at once | at most `MAX_TCP_PEERS`, 10 by default (T-NET-02) |
 
@@ -109,8 +109,9 @@ a voice is 50 per second while sending. At N = 10:
 - video out: `10 x 3 x 50` = **1,500 pps**
 - in: `10 x (17 + 50 + 50)` = about **1,200 pps** (more with `f`)
 - total: **about 8,000 pps without suppression, about 4,400 pps with it**
-- *Measured in G0-d (Chrome): a silent sender makes about 4 packets per second with suppression alone and about 10 with RED on top. With RED, voice out is
-  `10 x (3 x 50 + 6 x 10)` = about 2,100 pps and the total about 4,800 pps, about 44% CPU: still under 70%.*
+- *Measured in G0-d and re-measured in G0-e (Chrome, 12 s of silence): a silent sender makes 4 to 9 packets per second (about 5 on average) with suppression alone,
+  and the same with RED on top and with encryption on top. (The first G0-d test had only 2 s of silence between tones and wrongly showed "about 10 with RED": P66.)
+  So the total stays about 4,400 pps with RED, and 4 to 9 pps is the figure to use for a silent person.*
 
 **CPU.** Calibrating on the one measurement (900 pps is about 10%): about 110 pps per 1% of the machine.
 - 8,000 pps: about **73%** (over the 70% target)
@@ -151,9 +152,10 @@ Download at 3 main tiles: about 1.7 Mbps, which is about **0.75 GB per hour**. U
 
 ## 7. Effect of end-to-end encryption and the TCP path on the model (ADR 22 and 23)
 - **Server CPU does not change for encryption:** the server never decrypts, and the packet count stays the same.
-- **Bytes change a little:** each frame carries about 30 more bytes (IV, key index, authentication tag; the exact number is
-  measured in G0-e). A talking person's voice goes from about 42 to about 54 kbps. Picture bytes grow by well under 1%. Re-run the
-  formulas in section 3 with 54 in place of 42 once measured; the cap in section 4 is only trusted after the load test anyway.
+- **Bytes change a little:** each frame carries **exactly 30 more bytes** (16 tag + 12 IV + 2; measured in G0-e on audio and video). A talking person's voice
+  goes from about 42 to about 54 kbps. Picture: +3.6 kbps per layer at 15 fps (+7.2 at 30 fps), about 11 kbps for a sender with 3 layers; that is a few percent
+  of the small layer and under 1% of the large one (the old text said "well under 1%" for all layers, which is not true for the small one). Silence adds about
+  1 kbps (4 to 9 packets per second of about 32 bytes). Re-run the formulas in section 3 with 54 in place of 42; the cap in section 4 is only trusted after the load test anyway.
 - **TCP viewers cost more per kbps** (acknowledgements, retransmissions, one more thread per connection) and give worse delay,
   so they are limited to `MAX_TCP_PEERS` and get factor 0.6 on their estimate (`17` section 3.3).
 - The load tool (`11` section 4) sends random bytes after the unencrypted frame start, so it loads the server exactly as encrypted

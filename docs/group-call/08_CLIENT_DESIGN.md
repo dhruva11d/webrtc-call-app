@@ -150,7 +150,8 @@ the keyboard (tile focus, Enter to pin, Escape to close All people).
 | `call_stats.dart` | adds `path: udp|tcp|relay` and decrypt-failure counts |
 The plugin calls used (present in `flutter_webrtc` 1.7.0): `FrameCryptorFactory.createFrameCryptorForRtpSender/Receiver`,
 `createDefaultKeyProvider`, `KeyProvider.setSharedKey / setKey / ratchetKey / exportKey`, `FrameCryptor.setKeyIndex / setEnabled`.
-Shared-key mode with a rising key index is the plan; G0-e confirms.
+Shared-key mode with a rising key index is the plan. G0-e (web) confirmed the format: one key per index in a ring of 16, 30 bytes per frame; both apps must pass the same
+salt and PBKDF2 (`16` section 4.7). The phone's `KeyProvider` options (`ratchetSalt` has no default, `keyRingSize` 16, `discardFrameWhenCryptorNotReady` false) are checked in the G0-e phone half.
 
 **Web** (`src/lib/e2ee/`)
 | New or changed | What |

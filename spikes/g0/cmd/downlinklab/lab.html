@@ -24,6 +24,8 @@ pre { white-space: pre-wrap; }
   var RED = q.get('red') === '1';
   var TRIM = q.get('trim') === '1';
   var CAM = q.get('cam') === '1';
+  var TONE = q.get('tone') || 'short';
+  var SECS = Number(q.get('secs') || 14);
   var W = Number(q.get('w') || 960);
   var H = Number(q.get('h') || 540);
   var FPS = Number(q.get('fps') || 15);
@@ -87,6 +89,107 @@ pre { white-space: pre-wrap; }
     }
   }
 
+  // ---- end-to-end encryption lab (G0-e): enc/dec = off | mine | plugin ----
+  var ENC = q.get('enc') || 'off';
+  var DEC = q.get('dec') || 'off';
+  var EMODE = q.get('emode') || 'spec';
+  var WRONGKEY = q.get('vkey') === 'wrong';
+  var REKEY = q.get('rekey') === '1';
+  var LATE = Number(q.get('late') || 0);
+  var SALT = new TextEncoder().encode('g0-lab-salt');
+  function rnd(n) { return crypto.getRandomValues(new Uint8Array(n)); }
+  var KEY0 = window.__labKey ? Uint8Array.from(window.__labKey) : rnd(32);
+  var KEY1 = window.__labKey1 ? Uint8Array.from(window.__labKey1) : rnd(32);
+  var KEYW = rnd(32);
+  var workers = {};
+  var pluginStates = {};
+  var pend = {};
+  var seq = 0;
+  function b64(u8) { var s = ''; for (var i = 0; i < u8.length; i++) s += String.fromCharCode(u8[i]); return btoa(s); }
+  function workerFor(impl) {
+    if (workers[impl]) return workers[impl];
+    var w = new Worker(impl === 'mine' ? '/e2ee.js' : '/plugin-worker.js');
+    w.onmessage = function (e) {
+      var d = e.data || {};
+      if (d.type === 'cryptorState') {
+        var role = String(d.trackId || '').indexOf('pub') === 0 ? 'enc' : 'dec';
+        var k = role + ':' + d.state;
+        pluginStates[k] = (pluginStates[k] || 0) + 1;
+      }
+      var id = d.msgId || d.id;
+      if (id && pend[id]) { var f = pend[id]; delete pend[id]; f(d); }
+    };
+    w.onerror = function (e) { result.steps.workerError = String(e.message || e); };
+    workers[impl] = w;
+    return w;
+  }
+  function call(impl, msg) {
+    return new Promise(function (res) {
+      var id = 'm' + (++seq);
+      msg.id = id;
+      msg.msgId = id;
+      pend[id] = res;
+      workerFor(impl).postMessage(msg);
+      setTimeout(function () { if (pend[id]) { delete pend[id]; res({ timeout: true }); } }, 5000);
+    });
+  }
+  async function setKeys(impl, group, index, material) {
+    if (impl === 'mine') return call('mine', { type: 'setKey', group: group, index: index, material: material, salt: SALT });
+    return call('plugin', { msgType: 'setSharedKey', keyProviderId: group, key: b64(material), keyIndex: index });
+  }
+  async function e2eeReady() {
+    if (ENC === 'off' && DEC === 'off') return;
+    if (typeof RTCRtpScriptTransform === 'undefined') throw new Error('this browser has no RTCRtpScriptTransform');
+    var impls = {};
+    impls[ENC] = 1;
+    impls[DEC] = 1;
+    delete impls.off;
+    for (var impl in impls) {
+      if (impl === 'plugin') {
+        var opts = { sharedKey: true, ratchetSalt: b64(SALT), ratchetWindowSize: 0, failureTolerance: -1, keyRingSize: 16, keyDerivationAlgorithm: 0 };
+        await call('plugin', { msgType: 'keyProviderInit', keyProviderId: 'main', keyOptions: opts });
+        await call('plugin', { msgType: 'keyProviderInit', keyProviderId: 'view', keyOptions: opts });
+      }
+    }
+    if (ENC !== 'off') {
+      await setKeys(ENC, 'main', 0, KEY0);
+      if (REKEY) await setKeys(ENC, 'main', 1, KEY1);
+    }
+    if (DEC !== 'off') {
+      await setKeys(DEC, 'view', 0, WRONGKEY ? KEYW : KEY0);
+      if (REKEY && LATE === 0) await setKeys(DEC, 'view', 1, KEY1);
+    }
+  }
+  function attach(sr, impl, op, kind, label, group) {
+    if (impl === 'off') return;
+    var w = workerFor(impl);
+    if (impl === 'mine') sr.transform = new RTCRtpScriptTransform(w, { operation: op, kind: kind, label: label, group: group, mode: EMODE });
+    else sr.transform = new RTCRtpScriptTransform(w, { msgType: op, kind: kind, participantId: label, trackId: label, keyProviderId: group });
+  }
+  async function enableLabels(labels) {
+    for (var i = 0; i < labels.length; i++) await call('plugin', { msgType: 'enable', trackId: labels[i], enabled: true });
+  }
+  async function rekeyNow() {
+    if (ENC === 'mine') { await call('mine', { type: 'sendIndex', group: 'main', index: 1 }); return; }
+    for (var i = 0; i < P; i++) {
+      await call('plugin', { msgType: 'setKeyIndex', trackId: 'pub' + i + '-video', index: 1 });
+      await call('plugin', { msgType: 'setKeyIndex', trackId: 'pub' + i + '-audio', index: 1 });
+    }
+  }
+  async function collect() {
+    var out = { params: { enc: ENC, dec: DEC, emode: EMODE, wrongKey: WRONGKEY, rekey: REKEY, late: LATE }, pluginStates: pluginStates };
+    if (workers.mine) out.mine = (await call('mine', { type: 'getStats' })).stats;
+    out.server = await liveStats();
+    return out;
+  }
+
+  // The server keeps publishers of earlier runs; a run with fewer people must not report their numbers as its own.
+  async function liveStats() {
+    var s = await getJSON('/stats');
+    Object.keys(s.pubs || {}).forEach(function (k) { if (Number(k) >= P) delete s.pubs[k]; });
+    return s;
+  }
+
   var pubs = [];
   async function startPublisher(i) {
     var hue = i * 36;
@@ -118,8 +221,10 @@ pre { white-space: pre-wrap; }
     osc.connect(gain);
     gain.connect(dest);
     osc.start();
-    var phase = i % 3;
-    setInterval(function () { phase = (phase + 1) % 3; gain.gain.value = phase === 0 ? 0.3 : 0; }, 1000);
+    var cycle = TONE === 'long' ? 14 : 3;
+    var onTicks = TONE === 'long' ? 2 : 1;
+    var tick = i % cycle;
+    setInterval(function () { tick = (tick + 1) % cycle; gain.gain.value = tick < onTicks ? 0.3 : 0; }, 1000);
 
     var pc = new RTCPeerConnection();
     var vt = null;
@@ -134,15 +239,18 @@ pre { white-space: pre-wrap; }
       }
       vt = pc.addTransceiver(stream.getVideoTracks()[0], init);
       only(vt, 'video', ['video/vp8']);
+      attach(vt.sender, ENC, 'encode', 'video', 'pub' + i + '-video', 'main');
     }
     var at = pc.addTransceiver(dest.stream.getAudioTracks()[0], { direction: 'sendonly' });
     only(at, 'audio', RED ? ['audio/red', 'audio/opus'] : ['audio/opus']);
+    attach(at.sender, ENC, 'encode', 'audio', 'pub' + i + '-audio', 'main');
     var offer = await pc.createOffer();
     await pc.setLocalDescription(offer);
     await gathered(pc);
     var answer = await post('/pub?id=' + i + (DTX ? '&dtx=1' : ''), pc.localDescription);
     await pc.setRemoteDescription(answer);
     pubs[i] = { pc: pc, vt: vt, at: at };
+    if (ENC === 'plugin') await enableLabels(['pub' + i + '-video', 'pub' + i + '-audio']);
   }
 
   function hueIndex(video, c8) {
@@ -163,6 +271,7 @@ pre { white-space: pre-wrap; }
   }
 
   async function main() {
+    await e2eeReady();
     for (var i = 0; i < P; i++) await startPublisher(i);
     var up = await until(async function () {
       var s = await getJSON('/stats');
@@ -182,16 +291,24 @@ pre { white-space: pre-wrap; }
     if (MODE === 'audio') {
       var samples = [];
       var last = null;
-      for (var t = 0; t < 14; t++) {
+      var lastBytes = null;
+      var byteSamples = [];
+      for (var t = 0; t < SECS; t++) {
         var s = await getJSON('/stats');
         var a = s.pubs['0'].audio;
-        if (last !== null) samples.push(a.packets - last);
+        if (last !== null) { samples.push(a.packets - last); byteSamples.push(a.bytes - lastBytes); }
         last = a.packets;
+        lastBytes = a.bytes;
         await sleep(1000);
       }
       var fin = (await getJSON('/stats')).pubs['0'].audio;
       var sorted = samples.slice().sort(function (x, y) { return x - y; });
       result.steps.audio = { perSecond: samples, min: sorted[0], median: sorted[Math.floor(sorted.length / 2)], max: sorted[sorted.length - 1], total: samples.reduce(function (x, y) { return x + y; }, 0), levelsRead: fin.levels, voiced: fin.voiced, minLevel: fin.minLevel, maxLevel: fin.maxLevel, quietPackets: fin.quiet, quietButVoiced: fin.quietVoiced, redNegotiated: fin.red };
+      result.steps.audio.bytesPerSecond = byteSamples;
+      result.steps.audio.payloadTypes = fin.payloadTypes;
+      result.steps.audio.redParsed = fin.redParsed;
+      result.steps.audio.redFailed = fin.redFailed;
+      result.steps.e2ee = await collect();
       window.__done = true;
       return;
     }
@@ -245,14 +362,19 @@ pre { white-space: pre-wrap; }
       videos[slot].play().catch(function () {});
     };
     var aT = [], vT = [];
-    for (var a = 0; a < 10; a++) { var xa = down.addTransceiver('audio', { direction: 'recvonly' }); if (TRIM) only(xa, 'audio', ['audio/opus']); aT.push(xa); }
-    for (var b = 0; b < 10; b++) { var xv = down.addTransceiver('video', { direction: 'recvonly' }); if (TRIM) only(xv, 'video', ['video/vp8']); vT.push(xv); }
+    for (var a = 0; a < 10; a++) { var xa = down.addTransceiver('audio', { direction: 'recvonly' }); if (RED) only(xa, 'audio', ['audio/red', 'audio/opus']); else if (TRIM) only(xa, 'audio', ['audio/opus']); attach(xa.receiver, DEC, 'decode', 'audio', 'slot' + a + '-audio', 'view'); aT.push(xa); }
+    for (var b = 0; b < 10; b++) { var xv = down.addTransceiver('video', { direction: 'recvonly' }); if (TRIM) only(xv, 'video', ['video/vp8']); attach(xv.receiver, DEC, 'decode', 'video', 'slot' + b + '-video', 'view'); vT.push(xv); }
     var offer = await down.createOffer();
     await down.setLocalDescription(offer);
     await gathered(down);
+    if (DEC === 'plugin') {
+      var slotLabels = [];
+      for (var sl = 0; sl < 10; sl++) { slotLabels.push('slot' + sl + '-audio'); slotLabels.push('slot' + sl + '-video'); }
+      await enableLabels(slotLabels);
+    }
     result.steps.mids = down.getTransceivers().map(function (t) { return t.mid; });
     var t0 = performance.now();
-    var answer = await post('/down', down.localDescription);
+    var answer = await post('/down' + (RED ? '?red=1' : ''), down.localDescription);
     await down.setRemoteDescription(answer);
     result.steps.answerBytes = answer.sdp.length;
     result.steps.downOfferBytes = down.localDescription.sdp.length;
@@ -270,7 +392,7 @@ pre { white-space: pre-wrap; }
         if (r.type === 'inbound-rtp') { info.vPackets = r.packetsReceived; info.frames = r.framesDecoded || 0; info.w = r.frameWidth || 0; info.h = r.frameHeight || 0; info.freezes = r.freezeCount || 0; }
       });
       (await aT[k].receiver.getStats()).forEach(function (r) {
-        if (r.type === 'inbound-rtp') { info.aPackets = r.packetsReceived; info.aLevel = r.audioLevel || 0; }
+        if (r.type === 'inbound-rtp') { info.aPackets = r.packetsReceived; info.aLevel = r.audioLevel || 0; info.aSamples = r.totalSamplesReceived || 0; info.aConcealed = r.concealedSamples || 0; }
       });
       return info;
     }
@@ -298,6 +420,21 @@ pre { white-space: pre-wrap; }
     result.steps.mapping = { ok: ok, slots: mapping, tracksOpened: tracks };
     result.steps.downlinkPair = await pairOf(down);
     result.steps.publisherPair = await pairOf(pubs[0].pc);
+
+    if (REKEY) {
+      var tR = performance.now();
+      await rekeyNow();
+      if (LATE > 0) {
+        await sleep(LATE);
+        await setKeys(DEC, 'view', 1, KEY1);
+      }
+      await sleep(4000);
+      var seenR = frameTimes[0].filter(function (x) { return x >= tR - 200; });
+      var gapsR = [];
+      for (var gr = 1; gr < seenR.length; gr++) gapsR.push(seenR[gr] - seenR[gr - 1]);
+      result.steps.rekey = { lateKeyMs: LATE, framesSeen: seenR.length, maxFrameGapMs: Math.round(Math.max.apply(null, gapsR.length ? gapsR : [0])), slot0AfterMs: Math.round(performance.now() - tR) };
+      say('rekey: ' + JSON.stringify(result.steps.rekey));
+    }
     say('mapping ok: ' + ok);
 
     var before = { tracks: tracks, neg: negNeeded };
@@ -372,7 +509,8 @@ pre { white-space: pre-wrap; }
     await sleep(2000);
     var finalSlots = [];
     for (var z = 0; z < 10; z++) { var fi = await slotInfo(z); fi.slot = z; fi.seenPerson = hueIndex(videos[z], c8); finalSlots.push(fi); }
-    result.steps.final = { slots: finalSlots, tracksOpened: tracks, newNegotiations: negNeeded, signaling: down.signalingState, serverStats: await getJSON('/stats') };
+    result.steps.final = { slots: finalSlots, tracksOpened: tracks, newNegotiations: negNeeded, signaling: down.signalingState, serverStats: await liveStats() };
+    result.steps.e2ee = await collect();
     window.__done = true;
   }
 

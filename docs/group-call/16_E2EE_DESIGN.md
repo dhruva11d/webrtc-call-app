@@ -33,8 +33,11 @@ unless people compare the security code (section 4.5).
   `webrtc_media_engine.dart`) because hardware H.264 often cannot send simulcast. **E2EE calls use VP8 in v1.**
 - Therefore the rule for the encryption: **leave the first bytes of each frame unencrypted** (as the common
   frame-encryption schemes do for VP8: some bytes for keyframes, fewer for other frames) so `IsKeyframe` keeps working. The
-  exact count comes from the plugin and is proven in G0-e. If a proof fails, the fallback is to move the keyframe flag
-  into a place the server can read (an RTP header extension), which means changing `IsKeyframe`.
+  count is **10 bytes on a key frame, 3 on a delta frame, 1 on audio**, read from the plugin's source and proven in the
+  browser in G0-e (`reports/G0.md`): `IsKeyframe` found every key frame, and with everything encrypted it answered like a coin
+  flip and switching became 13 to 14 times slower. The phone's native encryptor is still to be proven (G0-e phone half). If that
+  fails, the fallback is to move the keyframe flag into a place the server can read (an RTP header extension), which means
+  changing `IsKeyframe`.
 
 Guard so nobody breaks this later: a Go test (T-E2EE-01) feeds the selector packets whose payload is random after
 the first bytes and demands that keyframes are still found and layers still switch.
@@ -47,7 +50,8 @@ the first bytes and demands that keyframes are still found and layers still swit
 | Layer choice and gating | RTP header, marker bit, VP8 descriptor, keyframe bit | yes, with the unencrypted first bytes |
 | NACK, PLI, bandwidth estimate | RTCP and RTP headers | yes |
 | Frame counting and starved-layer rule (P61) | marker bit and timing | yes |
-| Opus RED (redundant audio) | nothing on the server; the phone wraps frames | **unknown**: depends on whether the frame encryptor sees the RED wrapper. Proven in G0-e. If it does not work, E2EE calls run without RED and rely on NACK |
+| Silence suppression (DTX) and audio level | the RTP header extension, outside the frame | yes, measured in G0-e: 4 to 9 packets per second in silence, level on every packet |
+| Opus RED (redundant audio) | **the server cannot read it**: the encryptor sees the whole RED packet and encrypts everything after its first byte (G0-e) | **only if every receiver takes RED and the server forwards it unchanged.** The server cannot give plain Opus to one viewer and RED to another (its RED reader failed on 723 of 751 packets). Default: E2EE calls run **without RED** and rely on NACK (decision E-5) |
 | Recording, captions, AI | payload | not offered (also non-goals) |
 
 ## 4. The design
@@ -58,7 +62,8 @@ the first bytes and demands that keyframes are still found and layers still swit
 | Frame encryption of each outgoing and incoming frame | `flutter_webrtc` 1.7.0 `FrameCryptorFactory.createFrameCryptorForRtpSender/Receiver` and `KeyProvider` (present in the plugin source, native only) | an encoded-frame transform running in a Web Worker, using WebCrypto AES-GCM |
 | Key agreement and signing | platform crypto in Dart (a vetted package, never hand-written ciphers) | WebCrypto |
 | Key storage | secure storage with the same protection as the login tokens; excluded from backup | non-extractable keys in IndexedDB; the call key only in memory |
-| **Interop** | the browser code must read and write the **same frame format** as the phone's native encryptor. This is the main risk of the whole feature (R-18) and is proven in G0-e before anything else is built |
+| **Interop** | the browser code must read and write the **same frame format** as the phone's native encryptor. This is the main risk of the whole feature (R-18) and is proven in G0-e before anything else is built. **Status: the browser half is proven** (two workers, Node's OpenSSL and Go agree, section 4.7); **the phone half is not** |
+| Web worker | the web app writes its own worker (`spikes/g0/cmd/downlinklab/e2ee_worker.js` is the first version, about 150 lines); the plugin's web worker is for Flutter web and does nothing until each track is enabled with a participant id |
 
 Rule: no home-made cipher anywhere. Only the plugin's encryptor, WebCrypto, `crypto/rand`, and a maintained Dart crypto package.
 
@@ -67,7 +72,7 @@ Rule: no home-made cipher anywhere. Only the plugin's encryptor, WebCrypto, `cry
 |---|---|---|
 | Device identity (two pairs) | ECDH P-256 for key agreement, ECDSA P-256 for signing; made on first login of a device | private halves never leave the device; public halves are registered with the server (`PUT /v1/e2ee/keys`) |
 | Call key | 32 random bytes made by the **key leader's** app (the host) | memory of each participant device only |
-| Epoch | number 0, 1, 2 ... of the call key; the frame carries a small key index (a ring, size confirmed in G0-e) | |
+| Epoch | number 0, 1, 2 ... of the call key; the frame carries a one-byte key index into a ring of 16 (the plugin's default; epoch modulo 16) | |
 
 ### 4.3 Delivering the call key (the server only relays)
 ```
@@ -83,8 +88,14 @@ envelope = ephemeral-ECDH(B.ecdh_public) -> HKDF-SHA256(info "call-key-v1|call_i
   (and, after 2 s with no answer, any joined member); the leader sends the envelope. The joiner sends and shows media only
   after the key arrives ("Securing..."). Target: under 1 s typical (NFR-31).
 - **Rekey** when anyone **leaves, is removed, or is dropped**: the key leader makes epoch+1 and sends it to every remaining
-  device. Senders switch to the new key when it arrives; receivers keep the previous key for 10 s for frames in flight. A
-  removed person never receives epoch+1, so they cannot read anything sent after the removal (they keep what they already saw).
+  device. **Make before break (measured in G0-e, risk R-28):** a receiver must hold epoch+1 *before* a sender uses it. A frame whose key
+  index a receiver does not have is dropped, and the picture then stops for the whole delay and at least about 3 s (key 1.5, 3
+  and 6 s late: 3.0, 3.2 and 6.1 s; key in time: no gap). So every device installs epoch+1 at once when it arrives, but a sender
+  starts **using** it `KEY_SWITCH_DELAY` after it arrived (default 1 s, decision E-6); receivers keep the previous key for 10 s
+  for frames in flight. The cost is stated plainly: for that delay a removed person can still read what is sent. A removed
+  person never receives epoch+1, so they cannot read anything sent after the switch (they keep what they already saw).
+  A receiver that decrypts its first frame after a gap asks for a keyframe at once (untested: expected to bring the picture
+  back sooner than the keyframe wait seen in G0-e; check in G6a).
   A person who joins does not need a rekey (the server never stored past media).
 - **Key leader** = the host; when the host changes (UC-34) the new host becomes leader and sends a fresh epoch at once.
 - **1:1 calls** use the same mechanism with two devices (the caller is the leader).
@@ -119,10 +130,25 @@ only reads, but not from a server that actively substitutes keys.
 | The server tampers with packets | decryption fails (authenticated encryption): "Can't decrypt", no crash |
 | Server restart | keys are on the devices, so no change; connections come back and reuse the key |
 
+### 4.7 The frame format (read from the plugin's source, proven in the browser in G0-e)
+```
+frame = [clear bytes][AES-GCM ciphertext][16-byte tag][12-byte IV][12][key index]
+clear bytes: VP8 key frame 10, VP8 delta frame 3, audio 1 (= the additional data of the tag; changing one fails)
+key  = PBKDF2-SHA256(call key bytes, salt, 100000 rounds) -> AES-GCM 128 bit, one key per index in a ring of 16
+IV   = ssrc | rtp timestamp | timestamp - (send count mod 65535), 4 bytes each, big-endian; the receiver reads it from the frame
+```
+- Overhead is **exactly 30 bytes per frame** (16 + 12 + 2), measured on audio and on video.
+- The IV is read from the frame, so the server rewriting SSRC and timestamps does not matter (the browser tests go through the rewriting server).
+- An empty frame (zero bytes, as silence suppression can make) is passed on as it is; a silent frame of 1 to 3 bytes becomes about 32.
+- The phone and the web app must pass the **same salt** (a constant of this app, e.g. its name and version; it is not a secret and the plugin has no default),
+  the same derivation (PBKDF2) and the same ring size. The salt is fixed once and written into `testdata/e2ee_vectors.json`.
+- Shared vector and Go reader/writer: `spikes/g0/e2ee_test.go` (the vector was made with Node's OpenSSL). It moves to `internal/` and `testdata/` with T-E2EE-01.
+- Not proven: the phone's native encryptor makes and reads exactly this (G0-e phone half).
+
 ## 5. Costs and effects on the rest of the plan
-| Effect | Estimate (to be measured in G0-e and G7) |
+| Effect | Measured (G0-e web) or estimated (to be measured in G7) |
 |---|---|
-| Extra bytes per frame (IV, key index, authentication tag) | about 30 bytes per frame. Voice at 50 frames per second is then about +12 kbps per talking person (42 -> about 54 kbps). `03` model input to update after measuring |
+| Extra bytes per frame (IV, key index, authentication tag) | **30 bytes per frame, measured.** Voice at 50 frames per second is +12 kbps per talking person (42 -> about 54 kbps). Picture: +3.6 kbps per layer at 15 fps (+7.2 at 30 fps), so a sender with 3 layers adds about 11 kbps. Silence (4 to 9 packets per second of about 32 bytes) adds about 1 kbps. `03` section 7 is updated |
 | CPU on the phone | AES-GCM is hardware assisted on phones; expected small; measured in battery test T-DEV-02 |
 | CPU on the server | none (it never decrypts) |
 | Join time | + up to 1 s for the key (NFR-31) |
@@ -138,6 +164,9 @@ New messages `call.key`, `call.key.request`, `call.key.send`, `call.key.needed`;
 - **G0-e (spike, about 2 days):** a phone and a browser exchange encrypted video both ways through the server with the same
   call key; keyframes are still found by `IsKeyframe`; layer switching works; RED and DTX behave; note the exact format and the
   number of unencrypted bytes. **No go means no E2EE for groups until solved.**
+  - **Web half: done (2026-12-15), go.** Format, clear bytes, 30 bytes, keyframes, layers, seat changes, DTX, audio level, wrong key and
+    rekey are measured; RED is answered (section 3). Results in `reports/G0.md`.
+  - **Phone half: open.** A phone running the plugin's native encryptor against the browser worker. Until it passes, G6a does not start.
 - **G6a (milestone, about 11 to 14 days):** device keys, key relay, leader and rekey logic, both clients, lock states,
   security code, tests T-E2EE-01 to T-E2EE-10.
 - E2EE is built **after** groups work (G1 to G6), because rekey needs the host, leave and remove logic, and ships behind its own
@@ -158,3 +187,5 @@ New messages `call.key`, `call.key.request`, `call.key.send`, `call.key.needed`;
 | E-2 | Is the security code screen in v1? | yes (small; without it a lying server cannot be caught) |
 | E-3 | May an E2EE call be joined by link? | yes, marked "not verified" |
 | E-4 | Should E2EE be required for every new call, with no way to turn it off in the app? | yes when both apps support it; the server flag can switch it off for testing |
+| E-5 | RED (voice sent twice) in E2EE calls? G0-e: the server cannot read it, so it cannot give RED to some and plain Opus to others | no RED in E2EE calls; voice relies on NACK and silence suppression. Revisit if the phone test shows bad voice on lossy networks |
+| E-6 | How long may a sender wait before using a new key, so every receiver already has it? (a removed person can read until then) | 1 s (`KEY_SWITCH_DELAY`); measured: a key that is late by 1.5 s freezes the picture for 3 s |

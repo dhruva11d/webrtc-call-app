@@ -75,8 +75,10 @@ stream id `seatK`, give the seat. (Proven on the server (G0-a), in Chrome 158 (G
 `SlotRenderers` keeps **video renderers only for tiles on the screen** (at most 3 + 6, usually 3 to 4) and attaches
 or detaches them as the layout changes; audio tracks of all seats play through the device's audio output.
 **Every tile wraps its `RTCVideoView` in a `ValueListenableBuilder<RTCVideoValue>` on the renderer** (or is rebuilt after `srcObject` is set): the plugin's view reads `renderVideo` only when it is built, so a tile
-built before its stream was attached draws nothing, and all statistics look fine (found in G0-b phone, P69; test T-LAY-04). On the phone, 9 tiles at 480x270 decoded at 15 pictures/s each (debug build, software decoder,
-185 to 201% of one core); the real cost needs a release build (`reports/G0.md` section 1).
+built before its stream was attached draws nothing, and all statistics look fine (found in G0-b phone, P69; test T-LAY-04). On the phone (release build, software decoder) 9 tiles at 15 pictures/s each cost 192% of one core and 3 tiles 108%: **about 15% of a core per tile with a live renderer, mostly drawing
+(the 9 renderer threads 50%, Flutter's raster thread 25%) and little decoding (19%), and a smaller layer does not reduce it** (`reports/G0.md` findings 23 and 26). So only visible tiles get a renderer,
+the "+N" tile never holds video, and the 9-tile overflow grid exists only while it is open. A second phone (Redmi Note 8, hardware decoder) cost 65, 105 and 132 to 144% at 3, 6 and 9 tiles but dropped pictures in one of three
+9-tile runs, so the client must be able to show fewer tiles or a lower rate when `framesDropped` grows (to be designed; `reports/G0.md` finding 28).
 
 **Reconnection.** If either connection fails: ask `call.media` for a new ticket, rebuild that connection only,
 rebuild the slot mapping from the latest snapshot. Tickets are renewed at 70% of their life (3.5 minutes) in the

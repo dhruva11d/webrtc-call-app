@@ -33,7 +33,9 @@ How the work is cut up, in what order, and what must be true before the next ste
 **G0 status (2026-12-15, `reports/G0.md`):** done for the server (Pion with Pion clients) and for Chrome: G0-a, G0-b web, G0-c, G0-d, G0-f.
 G0-e is done on both sides: web (the browser format, the clear bytes, 30 bytes, keyframes, layers, DTX, RED, rekey) and **phone (go, 2026-12-15: the plugin's native encryptor and the browser worker decrypt each other, both directions)**; `reports/G0.md`.
 **G0-b is done on the phone too (go, 2026-12-15): the 20-line offer, `mid` order, 9 pictures at once at 15 pictures/s each, and layers turned off and on with `setParameters`** (`reports/G0.md`).
-Open: G0-f on a real network, a second phone model, a release build (CPU, battery), and G0-g (optional). G6a is no longer blocked by the frame-format proof.
+Release build measured: 108, 158 and 192% of one core for 3, 6 and 9 tiles, about 15% per tile (finding 26).
+A second phone (Redmi Note 8) repeated G0-b and G0-e: it works, with a hardware decoder, 9 tiles at its limit and layers that start late and pad when off (findings 28 to 31).
+Open: G0-f on a real network, a third phone model, battery on an unplugged phone, and G0-g (optional). G6a is no longer blocked by the frame-format proof.
 
 *Size is **focused working days with AI help, plus or minus 40%**. It is the least certain number in this plan. About
 69 to 87 days in total with end-to-end encryption and the TCP path (75 to 95 if TURN over TLS on 443 is also built); at part-time pace that is roughly 14 to 18 calendar weeks. Before ADR 22 and 23 it was 52 to 66. G0 exists to shrink the

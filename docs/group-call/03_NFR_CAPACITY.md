@@ -52,7 +52,7 @@ marked *measured*; everything else is a stated assumption or an estimate with it
 | NFR-22 | An old APK makes and receives 1:1 calls | unchanged | T-COMP-01 |
 | NFR-23 | Phone | Android 10 or newer | device matrix |
 | NFR-24 | Browser | current Chrome and Edge | device matrix |
-| NFR-25 | Phone battery in a group call, screen on | under 25% per hour (to be measured; no number exists yet) | T-DEV-02 |
+| NFR-25 | Phone battery in a group call, screen on | under 25% per hour (to be measured on an unplugged phone; no battery number exists yet). CPU is measured (G0-b, release build, Motorola edge 60 pro): **108% of one core with 3 tiles (13% of the 8 cores), 192% with 9**, about 15% of a core per tile; second phone (Redmi Note 8): 65% at 3 tiles, 132 to 144% at 9, with dropped pictures in one run | T-DEV-02 |
 | NFR-26 | Mobile data | shown to the user: about 0.9 GB per hour download at 3 tiles (section 3) | T-DEV-03 |
 | NFR-27 | Screen reader names on every button | 100% | T-A11Y-01 |
 

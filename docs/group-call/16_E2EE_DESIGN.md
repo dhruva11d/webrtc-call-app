@@ -35,8 +35,8 @@ unless people compare the security code (section 4.5).
   frame-encryption schemes do for VP8: some bytes for keyframes, fewer for other frames) so `IsKeyframe` keeps working. The
   count is **10 bytes on a key frame, 3 on a delta frame, 1 on audio**, read from the plugin's source and proven in the
   browser in G0-e (`reports/G0.md`): `IsKeyframe` found every key frame, and with everything encrypted it answered like a coin
-  flip and switching became 13 to 14 times slower. The phone's native encryptor is still to be proven (G0-e phone half). If that
-  fails, the fallback is to move the keyframe flag into a place the server can read (an RTP header extension), which means
+  flip and switching became 13 to 14 times slower. **The phone's native encryptor does the same: 10 clear bytes on a key frame (G0-e phone half, 2026-12-15).** Had it
+  failed, the fallback is to move the keyframe flag into a place the server can read (an RTP header extension), which means
   changing `IsKeyframe`.
 
 Guard so nobody breaks this later: a Go test (T-E2EE-01) feeds the selector packets whose payload is random after
@@ -62,7 +62,7 @@ the first bytes and demands that keyframes are still found and layers still swit
 | Frame encryption of each outgoing and incoming frame | `flutter_webrtc` 1.7.0 `FrameCryptorFactory.createFrameCryptorForRtpSender/Receiver` and `KeyProvider` (present in the plugin source, native only) | an encoded-frame transform running in a Web Worker, using WebCrypto AES-GCM |
 | Key agreement and signing | platform crypto in Dart (a vetted package, never hand-written ciphers) | WebCrypto |
 | Key storage | secure storage with the same protection as the login tokens; excluded from backup | non-extractable keys in IndexedDB; the call key only in memory |
-| **Interop** | the browser code must read and write the **same frame format** as the phone's native encryptor. This is the main risk of the whole feature (R-18) and is proven in G0-e before anything else is built. **Status: the browser half is proven** (two workers, Node's OpenSSL and Go agree, section 4.7); **the phone half is not** |
+| **Interop** | the browser code must read and write the **same frame format** as the phone's native encryptor. This is the main risk of the whole feature (R-18) and is proven in G0-e before anything else is built. **Status: both halves are proven** (two browser workers, Node's OpenSSL and Go agree, section 4.7; the phone's native encryptor and the browser worker decrypt each other, both directions, through the server) |
 | Web worker | the web app writes its own worker (`spikes/g0/cmd/downlinklab/e2ee_worker.js` is the first version, about 150 lines); the plugin's web worker is for Flutter web and does nothing until each track is enabled with a participant id |
 
 Rule: no home-made cipher anywhere. Only the plugin's encryptor, WebCrypto, `crypto/rand`, and a maintained Dart crypto package.
@@ -143,7 +143,15 @@ IV   = ssrc | rtp timestamp | timestamp - (send count mod 65535), 4 bytes each, 
 - The phone and the web app must pass the **same salt** (a constant of this app, e.g. its name and version; it is not a secret and the plugin has no default),
   the same derivation (PBKDF2) and the same ring size. The salt is fixed once and written into `testdata/e2ee_vectors.json`.
 - Shared vector and Go reader/writer: `spikes/g0/e2ee_test.go` (the vector was made with Node's OpenSSL). It moves to `internal/` and `testdata/` with T-E2EE-01.
-- Not proven: the phone's native encryptor makes and reads exactly this (G0-e phone half).
+- **Proven on a phone (G0-e phone half):** the plugin's native `FrameCryptor` (Motorola edge 60 pro, Android 17, `flutter_webrtc` 1.7.0) writes and reads exactly this: 632 of 632 audio and 364 of 364 video frames
+  decrypted in Chrome, 0 failed; Chrome's frames played on the phone; 30 extra bytes; 10 clear bytes on a key frame. A wrong salt or HKDF instead of PBKDF2 fails every frame and the sender's own state stays `Ok`.
+  Options used: `sharedKey: true`, `ratchetWindowSize: 0`, `keyRingSize: 16`, `discardFrameWhenCryptorNotReady: false`, key derivation PBKDF2.
+- **`failureTolerance` must be 0 or more** (tested with 10). At the plugin's default (-1) the native cryptor never reports `DecryptionFailed`: with a wrong key the phone showed nothing but 0 decoded frames.
+  The lock states need that event, plus a stats check (packets in, no frames decoded for some seconds). A key that is missing reports `MissingKey` (seen: 3.4 s).
+- A new key on the phone: install it with `setSharedKey(key, index)`, then switch senders with `setKeyIndex(index)` on each cryptor. Make before break holds on the phone too (no failed frame when the receivers had the
+  key first); a key 3.4 s late froze the picture for 5 s (the picture comes back about 3 s after the key, after a key frame request).
+- One key takes **17.5 to 46 ms** to make on the phone (PBKDF2, 100,000 rounds, debug build); a receiver that cannot decrypt asks for key frames about 15 times a second, so the server limits requests per publisher.
+- Not measured on the phone: loss and delay, CPU and battery, H.264, a release build, a second phone model, a real mobile network.
 
 ## 5. Costs and effects on the rest of the plan
 | Effect | Measured (G0-e web) or estimated (to be measured in G7) |
@@ -166,7 +174,8 @@ New messages `call.key`, `call.key.request`, `call.key.send`, `call.key.needed`;
   number of unencrypted bytes. **No go means no E2EE for groups until solved.**
   - **Web half: done (2026-12-15), go.** Format, clear bytes, 30 bytes, keyframes, layers, seat changes, DTX, audio level, wrong key and
     rekey are measured; RED is answered (section 3). Results in `reports/G0.md`.
-  - **Phone half: open.** A phone running the plugin's native encryptor against the browser worker. Until it passes, G6a does not start.
+  - **Phone half: done (2026-12-15), go.** The plugin's native encryptor against the browser worker, both directions, plus wrong salt, HKDF, wrong key, new key (ready and late), RED, DTX. Results in
+    `reports/G0.md`. G6a is no longer blocked by this proof (it still needs everything else in G6a).
 - **G6a (milestone, about 11 to 14 days):** device keys, key relay, leader and rekey logic, both clients, lock states,
   security code, tests T-E2EE-01 to T-E2EE-10.
 - E2EE is built **after** groups work (G1 to G6), because rekey needs the host, leave and remove logic, and ships behind its own
@@ -187,5 +196,5 @@ New messages `call.key`, `call.key.request`, `call.key.send`, `call.key.needed`;
 | E-2 | Is the security code screen in v1? | yes (small; without it a lying server cannot be caught) |
 | E-3 | May an E2EE call be joined by link? | yes, marked "not verified" |
 | E-4 | Should E2EE be required for every new call, with no way to turn it off in the app? | yes when both apps support it; the server flag can switch it off for testing |
-| E-5 | RED (voice sent twice) in E2EE calls? G0-e: the server cannot read it, so it cannot give RED to some and plain Opus to others | no RED in E2EE calls; voice relies on NACK and silence suppression. Revisit if the phone test shows bad voice on lossy networks |
+| E-5 | RED (voice sent twice) in E2EE calls? G0-e: the server cannot read it, so it cannot give RED to some and plain Opus to others | no RED in E2EE calls; voice relies on NACK and silence suppression. G0-e phone: the phone does not send RED at all (plain Opus even when asked) and plays Chrome's encrypted RED, so no phone change is needed. Revisit if a test shows bad voice on lossy networks |
 | E-6 | How long may a sender wait before using a new key, so every receiver already has it? (a removed person can read until then) | 1 s (`KEY_SWITCH_DELAY`); measured: a key that is late by 1.5 s freezes the picture for 3 s |

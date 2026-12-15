@@ -185,7 +185,7 @@ says the rule in plain words (as the existing tests do), and the AC id is in the
 ## 9. Tests for end-to-end encryption and network reach (ADR 22 and 23)
 The Go helper that writes and reads the frame format (test only) exists in first form in `spikes/g0/e2ee_test.go` (G0-e): `sealFrame`, `openFrame`, a vector made with
 Node's OpenSSL, and the keyframe test on 4,000 encrypted frames (0 wrong with the clear bytes, 2,005 wrong without). It moves to `internal/` with T-E2EE-01 at G2.
-Shared vectors: `testdata/e2ee_vectors.json`, read by the Go, Dart and TypeScript tests; the phone's native encryptor must read the same vector (G0-e phone half).
+Shared vectors: `testdata/e2ee_vectors.json`, read by the Go, Dart and TypeScript tests; the phone's native encryptor must read the same vector (G0-e phone half read the browser worker's frames and wrote frames the worker read; the vector itself is still to be run on the phone in T-E2EE-08).
 
 | Id | Test | Level | Gate |
 |---|---|---|---|

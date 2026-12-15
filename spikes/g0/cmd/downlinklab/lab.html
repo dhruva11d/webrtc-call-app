@@ -29,6 +29,9 @@ pre { white-space: pre-wrap; }
   var W = Number(q.get('w') || 960);
   var H = Number(q.get('h') || 540);
   var FPS = Number(q.get('fps') || 15);
+  // G0-e phone half: role=pubonly (the browser publishes, the phone views), role=viewonly&pub=N (the phone publishes as N, the browser views; use p=0)
+  var ROLE = q.get('role') || 'both';
+  var VPUB = Number(q.get('pub') || 5);
   var result = { params: { P: P, SIM: SIM, MODE: MODE, DTX: DTX, RED: RED, W: W, H: H, FPS: FPS }, steps: {}, userAgent: navigator.userAgent };
   window.__result = result;
   window.__done = false;
@@ -95,6 +98,8 @@ pre { white-space: pre-wrap; }
   var EMODE = q.get('emode') || 'spec';
   var WRONGKEY = q.get('vkey') === 'wrong';
   var REKEY = q.get('rekey') === '1';
+  var HOLD = parseInt(q.get('hold') || '5', 10); // viewonly: seconds to watch after the layer switches
+  var REKEYAT = parseInt(q.get('rekeyat') || '0', 10); // pubonly: seconds after the publishers are up to switch the senders to key 1
   var LATE = Number(q.get('late') || 0);
   var SALT = new TextEncoder().encode('g0-lab-salt');
   function rnd(n) { return crypto.getRandomValues(new Uint8Array(n)); }
@@ -177,7 +182,7 @@ pre { white-space: pre-wrap; }
     }
   }
   async function collect() {
-    var out = { params: { enc: ENC, dec: DEC, emode: EMODE, wrongKey: WRONGKEY, rekey: REKEY, late: LATE }, pluginStates: pluginStates };
+    var out = { params: { enc: ENC, dec: DEC, emode: EMODE, wrongKey: WRONGKEY, rekey: REKEY, late: LATE, role: ROLE }, pluginStates: pluginStates };
     if (workers.mine) out.mine = (await call('mine', { type: 'getStats' })).stats;
     out.server = await liveStats();
     return out;
@@ -186,7 +191,7 @@ pre { white-space: pre-wrap; }
   // The server keeps publishers of earlier runs; a run with fewer people must not report their numbers as its own.
   async function liveStats() {
     var s = await getJSON('/stats');
-    Object.keys(s.pubs || {}).forEach(function (k) { if (Number(k) >= P) delete s.pubs[k]; });
+    Object.keys(s.pubs || {}).forEach(function (k) { if (ROLE === 'viewonly' ? Number(k) !== VPUB : Number(k) >= P) delete s.pubs[k]; });
     return s;
   }
 
@@ -271,12 +276,19 @@ pre { white-space: pre-wrap; }
   }
 
   async function main() {
+    var reports0 = (await getJSON('/phone/reports')).length;
     await e2eeReady();
     for (var i = 0; i < P; i++) await startPublisher(i);
+    var WANT = [];
+    if (ROLE === 'viewonly') WANT.push(VPUB);
+    else for (var wi = 0; wi < P; wi++) WANT.push(wi);
+    var phoneEnded = false;
     var up = await until(async function () {
+      // the phone posts its report when its test ends: if that happens before its picture is up, stop waiting
+      if (ROLE === 'viewonly' && (await getJSON('/phone/reports')).length > reports0) { phoneEnded = true; return true; }
       var s = await getJSON('/stats');
-      for (var k = 0; k < P; k++) {
-        var p = s.pubs[String(k)];
+      for (var ki = 0; ki < WANT.length; ki++) {
+        var p = s.pubs[String(WANT[ki])];
         if (!p || p.audio.packets < 20) return false;
         if (MODE !== 'audio') {
           var want = SIM ? ['q', 'h', 'f'] : ['h'];
@@ -284,9 +296,29 @@ pre { white-space: pre-wrap; }
         }
       }
       return true;
-    }, 30000, 250);
+    }, ROLE === 'viewonly' ? 120000 : 30000, 250);
     result.steps.publishersUp = up;
     say('publishers up: ' + JSON.stringify(up));
+    if (phoneEnded) {
+      result.error = 'the phone ended its test before its picture reached the server (see the phone report)';
+      result.steps.e2ee = await collect();
+      window.__done = true;
+      return;
+    }
+
+    if (ROLE === 'pubonly') {
+      if (REKEY && REKEYAT > 0) {
+        await sleep(REKEYAT * 1000);
+        await rekeyNow();
+        result.steps.rekeySentAfterS = REKEYAT;
+        say('senders switched to key 1');
+      }
+      var got = await until(async function () { return (await getJSON('/phone/reports')).length > reports0; }, SECS * 1000, 500);
+      result.steps.phoneReported = got;
+      result.steps.e2ee = await collect();
+      window.__done = true;
+      return;
+    }
 
     if (MODE === 'audio') {
       var samples = [];
@@ -385,6 +417,50 @@ pre { white-space: pre-wrap; }
     say('downlink connected: ' + JSON.stringify(conn));
 
     for (var s = 0; s < P; s++) await fetch('/slot?slot=' + s + '&pub=' + s + '&rid=h', { method: 'POST' });
+
+    if (ROLE === 'viewonly') {
+      // the phone publishes as VPUB: no hue to check (a real camera); frames, sound, the three layers and the time to switch between them are what counts
+      await fetch('/slot?slot=0&pub=' + VPUB + '&rid=h', { method: 'POST' });
+      var vo = { pub: VPUB, layers: {} };
+      vo.firstPicture = await until(async function () { var i0 = await slotInfo(0); return i0.frames >= 20 && i0.aPackets >= 20; }, 20000, 100);
+      await sleep(2000);
+      vo.afterWarmup = await slotInfo(0);
+      var order2 = ['q', 'f', 'h'];
+      for (var ri = 0; ri < order2.length; ri++) {
+        var rr2 = order2[ri];
+        var wBefore = (await slotInfo(0)).w;
+        await fetch('/slot?slot=0&pub=' + VPUB + '&rid=' + rr2, { method: 'POST' });
+        var sw2 = await until(async function () { var i4 = await slotInfo(0); return i4.w > 0 && i4.w !== wBefore; }, 10000, 50);
+        vo.layers[rr2] = { switched: sw2, widthBefore: wBefore, widthAfter: (await slotInfo(0)).w };
+        await sleep(1500);
+      }
+      var tHold = performance.now();
+      var f0 = (await slotInfo(0)).frames;
+      var apps = [];
+      var aLast = (await getJSON('/stats')).pubs[String(VPUB)].audio;
+      var tl = [];
+      var fPrev = f0;
+      for (var hs = 0; hs < HOLD; hs++) {
+        await sleep(1000);
+        var aNow = (await getJSON('/stats')).pubs[String(VPUB)].audio;
+        apps.push({ packets: aNow.packets - aLast.packets, bytes: aNow.bytes - aLast.bytes });
+        aLast = aNow;
+        var fNow = (await slotInfo(0)).frames;
+        tl.push(fNow - fPrev);
+        fPrev = fNow;
+      }
+      var seenH = frameTimes[0].filter(function (x) { return x >= tHold; });
+      var gapsH = [];
+      for (var gh = 1; gh < seenH.length; gh++) gapsH.push(seenH[gh] - seenH[gh - 1]);
+      vo.hold = { seconds: HOLD, framesPerSecond: tl, audioPerSecond: apps, framesDecoded: (await slotInfo(0)).frames - f0, maxFrameGapMs: Math.round(Math.max.apply(null, gapsH.length ? gapsH : [0])) };
+      vo.final = await slotInfo(0);
+      vo.downlinkPair = await pairOf(down);
+      result.steps.phoneViewer = vo;
+      say('phone viewer: ' + JSON.stringify(vo));
+      result.steps.e2ee = await collect();
+      window.__done = true;
+      return;
+    }
 
     async function slotInfo(k) {
       var info = { vPackets: 0, frames: 0, w: 0, h: 0, freezes: 0, aPackets: 0, aLevel: 0 };

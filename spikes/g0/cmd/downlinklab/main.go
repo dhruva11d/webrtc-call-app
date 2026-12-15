@@ -85,6 +85,7 @@ type layerStat struct {
 	media     uint64
 	bytes     uint64
 	keyframes uint64
+	heads     []string // the first bytes of the first key frames (see keyHead)
 	lastAt    time.Time
 	pliAt     time.Time
 	keyMs     int64
@@ -348,7 +349,8 @@ func (l *lab) handlePub(w http.ResponseWriter, r *http.Request) {
 					}
 				}
 				pub.mu.Unlock()
-				if (redType != 0) == l.redDown.Load() {
+				// per packet: a publisher can negotiate RED and still send plain Opus (the phone does)
+				if (redType != 0 && pkt.PayloadType == redType) == l.redDown.Load() {
 					l.dispatchAudio(idx, pkt)
 				}
 			}
@@ -378,6 +380,11 @@ func (l *lab) handlePub(w http.ResponseWriter, r *http.Request) {
 			st.lastAt = time.Now()
 			if key {
 				st.keyframes++
+				if len(st.heads) < 3 {
+					if h := keyHead(pkt.Payload); h != "" {
+						st.heads = append(st.heads, h)
+					}
+				}
 				if !st.pliAt.IsZero() {
 					st.keyMs = time.Since(st.pliAt).Milliseconds()
 					st.pliAt = time.Time{}
@@ -543,12 +550,13 @@ func (l *lab) handleSlot(w http.ResponseWriter, r *http.Request) {
 }
 
 type layerOut struct {
-	Packets   uint64 `json:"packets"`
-	Media     uint64 `json:"media"`
-	Bytes     uint64 `json:"bytes"`
-	Keyframes uint64 `json:"keyframes"`
-	AgeMs     int64  `json:"ageMs"`
-	KeyMs     int64  `json:"keyMs"`
+	Packets   uint64   `json:"packets"`
+	Media     uint64   `json:"media"`
+	Bytes     uint64   `json:"bytes"`
+	Keyframes uint64   `json:"keyframes"`
+	AgeMs     int64    `json:"ageMs"`
+	KeyMs     int64    `json:"keyMs"`
+	KeyHead   []string `json:"keyHead"`
 }
 
 func (l *lab) handleStats(w http.ResponseWriter, _ *http.Request) {
@@ -559,7 +567,7 @@ func (l *lab) handleStats(w http.ResponseWriter, _ *http.Request) {
 		p.mu.Lock()
 		layers := map[string]layerOut{}
 		for rid, st := range p.layers {
-			layers[rid] = layerOut{st.packets, st.media, st.bytes, st.keyframes, time.Since(st.lastAt).Milliseconds(), st.keyMs}
+			layers[rid] = layerOut{st.packets, st.media, st.bytes, st.keyframes, time.Since(st.lastAt).Milliseconds(), st.keyMs, append([]string(nil), st.heads...)}
 		}
 		pubs[strconv.Itoa(idx)] = map[string]any{"layers": layers, "audio": p.audio}
 		p.mu.Unlock()
@@ -589,6 +597,11 @@ func main() {
 	mux.HandleFunc("/down", l.handleDown)
 	mux.HandleFunc("/slot", l.handleSlot)
 	mux.HandleFunc("/stats", l.handleStats)
+	hub := &phoneHub{}
+	mux.HandleFunc("/phone/set", hub.handleSet)
+	mux.HandleFunc("/phone/next", hub.handleNext)
+	mux.HandleFunc("/phone/report", hub.handleReport)
+	mux.HandleFunc("/phone/reports", hub.handleReports)
 	mux.HandleFunc("/e2ee.js", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/javascript")
 		w.Header().Set("Cache-Control", "no-store")

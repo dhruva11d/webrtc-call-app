@@ -16,7 +16,7 @@ const stats = new Map(); // label -> counters
 function counters(label) {
   let s = stats.get(label);
   if (!s) {
-    s = { frames: 0, keyFrames: 0, empty: 0, plainBytes: 0, outBytes: 0, ok: 0, failed: 0, missingKey: 0, firstBytes: {}, payloadTypes: {}, minPlain: 1e9, maxPlain: 0 };
+    s = { frames: 0, keyFrames: 0, empty: 0, plainBytes: 0, outBytes: 0, ok: 0, failed: 0, missingKey: 0, byIndex: {}, firstBytes: {}, payloadTypes: {}, minPlain: 1e9, maxPlain: 0 };
     stats.set(label, s);
   }
   return s;
@@ -68,6 +68,7 @@ async function encode(frame, o, s) {
   out[hl + ct.length + IV_LEN] = IV_LEN;
   out[hl + ct.length + IV_LEN + 1] = idx;
   s.outBytes += out.length;
+  s.byIndex[idx] = (s.byIndex[idx] || 0) + 1;
   frame.data = out.buffer;
   s.ok++;
   return frame;
@@ -94,6 +95,7 @@ async function decode(frame, o, s) {
     out.set(pt, hl);
     frame.data = out.buffer;
     s.ok++;
+    s.byIndex[idx] = (s.byIndex[idx] || 0) + 1;
     if (o.kind === 'audio' && out.length) s.firstBytes[out[0]] = (s.firstBytes[out[0]] || 0) + 1;
     return frame;
   } catch (e) {

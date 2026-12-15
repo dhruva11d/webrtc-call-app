@@ -15,8 +15,10 @@ const query = process.argv[2] || "?p=6";
 const shot = process.argv[3];
 if (!/^http:\/\/(127\.0\.0\.1|localhost):/.test(base)) throw new Error("the lab runs against this PC only");
 
-const key0 = randomBytes(32);
-const key1 = randomBytes(32);
+// LAB_PUBLIC_KEY=1: the phone test app has the same fixed test key (bytes 0..31 and 32..63; a public value, not a secret), so both sides share it without anything secret being passed.
+const pub = process.env.LAB_PUBLIC_KEY === "1";
+const key0 = pub ? Buffer.from(Array.from({ length: 32 }, (_, i) => i)) : randomBytes(32);
+const key1 = pub ? Buffer.from(Array.from({ length: 32 }, (_, i) => 32 + i)) : randomBytes(32);
 const aesKey = (material) => pbkdf2Sync(material, Buffer.from("g0-lab-salt"), 100000, 16, "sha256");
 const keys = { 0: aesKey(key0), 1: aesKey(key1) };
 
@@ -54,10 +56,10 @@ function redPrimary(buf) {
 }
 
 function verifyAudio(result) {
-  const audio = result?.steps?.e2ee?.server?.pubs?.["0"]?.audio;
-  if (!audio?.samples?.length) return undefined;
-  const params = result.steps.e2ee.params;
-  if (params.enc === "off") return undefined;
+  const params = result?.steps?.e2ee?.params;
+  const audio = Object.values(result?.steps?.e2ee?.server?.pubs || {}).find((p) => p.audio?.samples?.length)?.audio;
+  if (!audio?.samples?.length || !params) return undefined;
+  if (params.enc === "off" && params.role !== "viewonly") return undefined;
   return audio.samples.map((s) => {
     const raw = Buffer.from(s.hex, "hex");
     const out = { pt: s.pt, bytes: raw.length, wholePayload: decryptFrame(raw, 1) };

@@ -31,8 +31,8 @@ How the work is cut up, in what order, and what must be true before the next ste
 | **G8** | Release | Deploy rehearsal and rollback rehearsal; canary with you; old-APK check; documents merged (`RUNBOOK.md`, `PROTOCOL.md`); release notes | T-OPS-01, T-COMP-03, walkthrough all steps; PRD release criteria (`01` section 11) all ticked | 2 to 3 days |
 
 **G0 status (2026-12-15, `reports/G0.md`):** done for the server (Pion with Pion clients) and for Chrome: G0-a, G0-b web, G0-c, G0-d, G0-f.
-G0-e web half is done (the browser format, the clear bytes, 30 bytes, keyframes, layers, DTX, RED, rekey; `reports/G0.md`).
-Open: G0-b phone, G0-c/d/f on the phone, **G0-e phone half (the plugin's native encryptor against the browser worker; G6a must not start before it passes)**, and G0-g (optional).
+G0-e is done on both sides: web (the browser format, the clear bytes, 30 bytes, keyframes, layers, DTX, RED, rekey) and **phone (go, 2026-12-15: the plugin's native encryptor and the browser worker decrypt each other, both directions)**; `reports/G0.md`.
+Open: G0-b phone (3 to 9 pictures), G0-f on a real network, a second phone model, and G0-g (optional). G6a is no longer blocked by the frame-format proof.
 
 *Size is **focused working days with AI help, plus or minus 40%**. It is the least certain number in this plan. About
 69 to 87 days in total with end-to-end encryption and the TCP path (75 to 95 if TURN over TLS on 443 is also built); at part-time pace that is roughly 14 to 18 calendar weeks. Before ADR 22 and 23 it was 52 to 66. G0 exists to shrink the
@@ -117,8 +117,8 @@ Likelihood and impact: L low, M medium, H high. "Early signal" is what tells us 
 | R-15 | Long AI sessions lose context and drift | H | M | documents are the source of truth; task briefs; one milestone per session; gate reports (`14`) | repeated mistakes |
 | R-16 | The browser page (Vercel) and the server disagree on origins or paths | M | L | the two new paths are added to `vercel.json` and the Caddyfile in G4; e2e on the real page | G4 |
 | R-17 | Calls with strangers via links (abuse) | L | M | host controls, link reset, rate limits, block list | after release |
-| R-18 | Phone and browser frame formats do not interoperate | M | H | G0-e before anything else is built; use the plugin's format on the browser side; if no common format, groups ship without E2EE (ADR 6 stays) | G0-e |
-| R-19 | RED or silence suppression break under frame encryption | M | M | G0-e web: silence suppression and audio level are fine; **RED cannot be converted per viewer** (the server cannot read it), so E2EE calls run without RED and rely on NACK (decision E-5); revisit after the phone test on a lossy network | G0-e |
+| R-18 | Phone and browser frame formats do not interoperate | M | H | G0-e before anything else is built; use the plugin's format on the browser side; if no common format, groups ship without E2EE (ADR 6 stays). **Result: the formats match (web and phone half), so the risk is lowered to L; what is left is a second phone model and a release build** | G0-e |
+| R-19 | RED or silence suppression break under frame encryption | M | M | G0-e web: silence suppression and audio level are fine; **RED cannot be converted per viewer** (the server cannot read it), so E2EE calls run without RED and rely on NACK (decision E-5); the phone sends no RED anyway and plays Chrome's encrypted RED; silence suppression works on the phone under encryption; revisit on a lossy network | G0-e |
 | R-20 | Keys lost or wrong in a rekey race: black tiles | M | M | 10 s overlap, key request retry, T-E2EE-04/05, chaos test with leaves during joins | G6a |
 | R-21 | The TCP path hurts quality or the server | M | L | factor 0.6, `MAX_TCP_PEERS`, `path` metric, alert on TCP share | G2a |
 | R-22 | Port 443 cannot be shared with Caddy, or the same-machine relay path fails on Oracle | M | M | G0-g; L2 is optional | G0 |

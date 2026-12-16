@@ -97,8 +97,8 @@ func TestOldRowsSurviveTheGroupMigration(t *testing.T) {
 	if err != nil {
 		t.Fatalf("0003 on a database with rows: %v", err)
 	}
-	if len(applied) != 2 || applied[0] != groupMigration || applied[1] != "0004_reopen_rules.sql" {
-		t.Fatalf("only %s and the reopen rules should be new (0001 and 0002 must not change), applied %v", groupMigration, applied)
+	if len(applied) != 3 || applied[0] != groupMigration || applied[1] != "0004_reopen_rules.sql" || applied[2] != "0005_e2ee.sql" {
+		t.Fatalf("only %s, the reopen rules and encryption should be new (0001 and 0002 must not change), applied %v", groupMigration, applied)
 	}
 
 	var kind, host string

@@ -178,6 +178,9 @@ After the first week of real use: read the metrics and the call logs; list defec
 | R7 | `E2EE_CALLS=on` for new calls. Walkthrough: lock states, add a person, remove a person (they must lose the picture), leave, host change, restart the server, security code equal on all devices | a "Can't decrypt" in a normal call, join time above NFR-31, a lock shown without proof, any key or envelope in a log |
 | R8 | (optional, after G7a) `TURN_ENABLED=on` | the web page or the call path at 443 breaks |
 
+**Turning it on** (after the new server, web page and APK are all deployed): run the usual deploy command with `-E2EE on`
+added, for example `.\deploy\cloud\deploy.ps1 -Server ubuntu@<ip> -Domain dhruva-calls.duckdns.org -Key C:\keys\oracle.key -Arch <amd64|arm64> -GroupCalls on -E2EE on`.
+
 **Rollback.** `E2EE_CALLS=off` stops new calls from being encrypted; running calls keep their mode. `TCP_MEDIA_PORT=0` closes the
 TCP path. Migration `0005` is additive, so the previous program runs on it (rehearsed with T-OPS-01).
 

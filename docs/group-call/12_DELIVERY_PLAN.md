@@ -57,6 +57,8 @@ Item 9 (messages and `hello` capabilities) is done: `internal/events/group.go` (
 
 **G2a status (2026-12-16):** built: the TCP media port (off by default), the limit of people on it, small pictures for a TCP viewer, the path in the statistics and the banner in the web and Android apps, the deploy setting. Checked with a headless TCP-only client (T-NET-01, 02) and with five Chrome users whose UDP addresses were removed from the SDP. Not checked: a real firewall (T-NET-03), a phone on TCP, delay on a lossy line, the Oracle rule. A refused person sees an ordinary connection failure, not "Network too restricted".
 
+**G6a status (2026-12-16):** built, off by default (`E2EE_CALLS`): migration `0005`, device keys, key relay, key leader, epochs and rekey, frame encryption in the web and Android apps, lock states, security code and key-change warning. Checked: Go tests with a database, web unit tests, Android unit tests, five Chrome users with encryption on, and the Android app on an emulator against Chrome (1:1 both directions with voice and video, a group of three, a rekey). Not checked: a real phone, a release APK, CPU and battery, loss and delay with encryption, two phones together. Open: the security review and your own read of the key-handling code (`16` section 8, rule 4), and the metrics of `13` section 14.
+
 *Size is **focused working days with AI help, plus or minus 40%**. It is the least certain number in this plan. About
 69 to 87 days in total with end-to-end encryption and the TCP path (75 to 95 if TURN over TLS on 443 is also built); at part-time pace that is roughly 14 to 18 calendar weeks. Before ADR 22 and 23 it was 52 to 66. G0 exists to shrink the
 uncertainty of G2 early.

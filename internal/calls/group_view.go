@@ -24,6 +24,7 @@ type Snapshot struct {
 	Version                     int64
 	Max                         int
 	Participants                []Participant
+	E2EE                        bool
 	// MediaRoom is for the server only: it is not part of what phones are sent.
 	MediaRoom string
 }
@@ -51,8 +52,8 @@ func (s *Store) Snapshot(ctx context.Context, callID, userID string) (Snapshot, 
 
 func snapshotOf(ctx context.Context, tx pgx.Tx, callID string) (Snapshot, error) {
 	out := Snapshot{CallID: callID}
-	err := tx.QueryRow(ctx, "SELECT kind, state, host_id, participants_version, max_participants, media_room FROM calls WHERE id = $1 AND kind = 'group'", callID).
-		Scan(&out.Kind, &out.State, &out.HostID, &out.Version, &out.Max, &out.MediaRoom)
+	err := tx.QueryRow(ctx, "SELECT kind, state, host_id, participants_version, max_participants, media_room, e2ee FROM calls WHERE id = $1 AND kind = 'group'", callID).
+		Scan(&out.Kind, &out.State, &out.HostID, &out.Version, &out.Max, &out.MediaRoom, &out.E2EE)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Snapshot{}, ErrNotFound
 	}

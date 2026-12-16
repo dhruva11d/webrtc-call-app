@@ -23,7 +23,7 @@ func Routes(mux *http.ServeMux, s *Server, require func(func(http.ResponseWriter
 					httpapi.Fail(w, http.StatusInternalServerError, "internal", "something went wrong")
 					return
 				}
-				httpapi.Write(w, http.StatusOK, snapshotMsg(snap, "call.participants"))
+				httpapi.Write(w, http.StatusOK, withDevices(snapshotMsg(snap, "call.participants"), s.Hub.Device))
 				return
 			}
 		}

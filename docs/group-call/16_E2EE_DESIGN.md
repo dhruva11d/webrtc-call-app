@@ -181,6 +181,24 @@ New messages `call.key`, `call.key.request`, `call.key.send`, `call.key.needed`;
 - E2EE is built **after** groups work (G1 to G6), because rekey needs the host, leave and remove logic, and ships behind its own
   flag `E2EE_CALLS`.
 
+## 7a. As built (G6a, 2026-12-16)
+
+| Part | Where |
+|---|---|
+| Server: keys and relay | `internal/e2eekeys/`, `internal/events/e2ee.go`, `internal/calls/e2ee.go`, migration `0005` |
+| Web | `src/lib/e2ee/`, `public/e2ee-worker.js` (a plain file served beside the page; no change to the security headers) |
+| Android | `lib/core/managers/e2ee/` (envelopes with `webcrypto`, frames with the plugin's `FrameCryptor`) |
+
+Four things that the design did not say and the build needs:
+1. **A switched-off `FrameCryptor` sends frames in the clear**, also with `discardFrameWhenCryptorNotReady` (measured on
+   Android). It is therefore always on: before the first key and after the call, every slot holds a random key (M30, P107).
+2. **RED is removed from the phone's offer text.** The plugin does not apply a codec preference that leaves RED out, and
+   with RED negotiated the phone could open nobody's voice (P108).
+3. **Voice and video are counted apart** for the lock and for "Can't decrypt" (P109).
+4. **A client never turns encryption off for a call it knows is encrypted**, whatever a later ticket says (P110).
+5. **A key is given to and taken from only a person and device that are in the call**, because those are what the pins and
+   the security code cover. Sender and asker are named by the server (P111).
+
 ## 8. Rules for building it (also in `14`)
 1. Platform primitives only. No custom cipher, no custom key derivation.
 2. Shared test vectors (`testdata/e2ee_vectors.json`) are checked by the Go test helper, the Dart code and the TypeScript code.

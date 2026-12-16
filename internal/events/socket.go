@@ -64,6 +64,8 @@ type Server struct {
 	GroupCalls bool
 	// GroupMinAppVersion is the oldest registered app version that may be invited into a group call; "" means no check.
 	GroupMinAppVersion string
+	// E2EE makes new calls end-to-end encrypted when everyone in them can (docs/group-call/16).
+	E2EE bool
 	// LinkKey signs join links (calls.NewLinkKey); without it there are none. PublicWebURL is the web app's address,
 	// used to write a link a person can tap.
 	LinkKey      []byte
@@ -87,6 +89,8 @@ type Server struct {
 	groupStartLimit *httpapi.Limiter
 	joinLimit       *httpapi.Limiter
 	linkResetLimit  *httpapi.Limiter
+	keyAskLimit     *httpapi.Limiter
+	keySendLimit    *httpapi.Limiter
 }
 
 func NewServer(a Authenticator, store *calls.Store, hub *Hub) *Server {
@@ -98,6 +102,7 @@ func NewServer(a Authenticator, store *calls.Store, hub *Hub) *Server {
 		limit:       httpapi.NewLimiter(60, 10*time.Second),
 		inviteLimit: httpapi.NewLimiter(10, time.Minute), groupStartLimit: httpapi.NewLimiter(5, time.Minute),
 		joinLimit: httpapi.NewLimiter(10, time.Minute), linkResetLimit: httpapi.NewLimiter(6, time.Minute),
+		keyAskLimit: httpapi.NewLimiter(6, time.Minute), keySendLimit: httpapi.NewLimiter(20, time.Minute),
 		presence: make(chan presenceEvent, 1024),
 		live:     make(chan liveEvent, 1024),
 	}
@@ -131,13 +136,13 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	conn.SetReadLimit(maxMessage)
 
-	id, caps, ok := s.hello(conn)
+	id, caps, device, ok := s.hello(conn)
 	if !ok {
 		conn.Close()
 		return
 	}
 	c := newClient(id.UserID, conn)
-	c.caps = caps
+	c.caps, c.deviceID = caps, device
 	go c.writeLoop()
 	defer func() {
 		s.Hub.remove(c)
@@ -159,6 +164,9 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if s.GroupCalls {
 		ok2.ServerCaps = []string{"group"}
 	}
+	if s.E2EE {
+		ok2.ServerCaps = append(ok2.ServerCaps, "e2ee")
+	}
 	if open != nil {
 		ok2.OpenCall = viewJSON(*open)
 	} else if s.GroupCalls && caps["group"] {
@@ -172,7 +180,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if snap != nil {
-			ok2.OpenCall = snapshotMsg(*snap, "call.participants")
+			ok2.OpenCall = withDevices(snapshotMsg(*snap, "call.participants"), s.Hub.Device)
 		}
 	}
 	c.sendJSON(ok2)
@@ -190,11 +198,11 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 }
 
 // hello reads the first message, which must be a valid hello. It answers a refusal itself.
-func (s *Server) hello(conn *websocket.Conn) (auth.Identity, map[string]bool, bool) {
+func (s *Server) hello(conn *websocket.Conn) (auth.Identity, map[string]bool, string, bool) {
 	conn.SetReadDeadline(time.Now().Add(s.HelloWithin))
 	_, data, err := conn.ReadMessage()
 	if err != nil {
-		return auth.Identity{}, nil, false
+		return auth.Identity{}, nil, "", false
 	}
 	var m inbound
 	switch {
@@ -212,7 +220,18 @@ func (s *Server) hello(conn *websocket.Conn) (auth.Identity, map[string]bool, bo
 			for _, name := range m.Caps {
 				caps[name] = true
 			}
-			return id, caps, true
+			device := ""
+			if caps["e2ee"] {
+				// A device id nobody registered keys for is ignored: nobody could send that app a call key.
+				own, err := s.Calls.OwnsDevice(ctx, id.UserID, m.DeviceID)
+				if err != nil {
+					log.Printf("events: device check failed: %v", err)
+				}
+				if own {
+					device = strings.ToLower(m.DeviceID)
+				}
+			}
+			return id, caps, device, true
 		case errors.Is(err, auth.ErrUnauthorized):
 			refuse(conn, fail("", "unauthorized", ""), closeSignedOut)
 		default:
@@ -220,7 +239,7 @@ func (s *Server) hello(conn *websocket.Conn) (auth.Identity, map[string]bool, bo
 			refuse(conn, fail("", "internal", ""), websocket.CloseInternalServerErr)
 		}
 	}
-	return auth.Identity{}, nil, false
+	return auth.Identity{}, nil, "", false
 }
 
 func refuse(conn *websocket.Conn, f failure, code int) {
@@ -299,7 +318,14 @@ func (s *Server) dispatch(c *client, id auth.Identity, data []byte) bool {
 		s.groupLink(ctx, c, id, m)
 	case "call.join":
 		s.joinByLink(ctx, c, id, m)
+	case "call.key.request":
+		s.keyRequest(ctx, c, id, m)
+	case "call.key.send":
+		s.keySend(ctx, c, id, m)
 	case "call.accept":
+		if !s.mayEnter(ctx, c, id, m) {
+			return true
+		}
 		if s.isGroup(ctx, id.UserID, m.CallID) {
 			s.answerGroup(ctx, c, id, m, s.Calls.AcceptGroup)
 		} else if call, ok := s.transition(ctx, c, id, m, s.Calls.Accept); ok && call.Changed && call.State == calls.StateConnecting {
@@ -307,7 +333,9 @@ func (s *Server) dispatch(c *client, id auth.Identity, data []byte) bool {
 			s.sendMediaTo(call, peerOf(call, id.UserID))
 		}
 	case "call.media":
-		s.renewMedia(ctx, c, id, m)
+		if s.mayEnter(ctx, c, id, m) {
+			s.renewMedia(ctx, c, id, m)
+		}
 	case "call.decline":
 		if s.isGroup(ctx, id.UserID, m.CallID) {
 			s.answerGroup(ctx, c, id, m, s.Calls.DeclineGroup)
@@ -355,7 +383,7 @@ func (s *Server) start(ctx context.Context, c *client, id auth.Identity, m inbou
 		c.sendJSON(fail("", "bad_request", "call.start needs an id: it is what makes a retry safe"))
 		return
 	}
-	call, err := s.Calls.Start(ctx, m.ID, id.UserID, m.ToUserID)
+	call, err := s.Calls.Start(ctx, m.ID, id.UserID, m.ToUserID, calls.Encrypted(s.encryptNew(ctx, c, m, []string{m.ToUserID})))
 	if err != nil {
 		s.reject(c, m.ID, err)
 		return
@@ -437,7 +465,15 @@ func (s *Server) mediaFor(call calls.Call, userID string) (accepted, bool) {
 	}
 	switch call.State {
 	case calls.StateConnecting, calls.StateActive, calls.StateReconnecting:
-		return accepted{V: version, Type: "call.accepted", CallID: call.ID, Media: s.Media.For(call.MediaRoom, userID, peerOf(call, userID))}, true
+		a := accepted{V: version, Type: "call.accepted", CallID: call.ID, Media: s.Media.For(call.MediaRoom, userID, peerOf(call, userID))}
+		if call.E2EE {
+			// No ticket for a connection that could only send this call unencrypted.
+			if s.Hub.Device(userID) == "" {
+				return accepted{}, false
+			}
+			a.E2EE, a.LeaderID, a.PeerDeviceID = true, call.CallerID, s.Hub.Device(peerOf(call, userID))
+		}
+		return a, true
 	}
 	return accepted{}, false
 }
@@ -545,6 +581,8 @@ func (s *Server) reject(c *client, replyTo string, err error) {
 		c.sendJSON(fail(replyTo, "not_host", ""))
 	case errors.Is(err, calls.ErrRemoved):
 		c.sendJSON(fail(replyTo, "removed", ""))
+	case errors.Is(err, calls.ErrE2EERequired):
+		c.sendJSON(fail(replyTo, "e2ee_required", ""))
 	case errors.Is(err, calls.ErrLinkInvalid):
 		c.sendJSON(fail(replyTo, "link_invalid", ""))
 	default:

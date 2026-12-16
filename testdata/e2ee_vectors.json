@@ -11,5 +11,45 @@
       "plain_hex": "5042009d012ae001100100070e151c232a31383f464d545b626970777e858c939aa1a8afb6bdc4cbd2d9e0e7eef5fc030a11",
       "sealed_hex": "5042009d012ae00110015f35e3a4e7f9d02ef72fd376ce52d84cf1edf80bd02611e7e3168368aa7db0b3fc49ae830532b13c01d5c0fda0c36c16f7ce4bbe2e160dfea0a1a2a3a4a5a6a7a8a9aaab0c03"
     }
-  ]
+  ],
+  "app_salt": "call-app-e2ee-v1",
+  "envelope": {
+    "call_id": "11111111-2222-4333-8444-555555555555",
+    "epoch": 7,
+    "from_device": "aaaaaaaa-0000-4000-8000-000000000001",
+    "to_device": "bbbbbbbb-0000-4000-8000-000000000002",
+    "call_key": "Wb72Jw7Hx8hV5+mlwUcQPYEp+8UvuGJM8iAKSh8TQJk=",
+    "recipient": {
+      "d": "5lcZQjLnTrrGdx7865B4dk4MfgTdQ4et5Y75+bc2TLw=",
+      "public": "BNpMaErKakH96WDF4AI0uzrj/ewWcKETY0KwedUIip/3RNacouox8K41x4jPQTtgXz/SQ0aw1Da5Tvoy/2AV9V0="
+    },
+    "sender_sign": {
+      "public": "BDN57wXUAWYgZ041d5RUGOTaGy0oYNhJyaqVvvcGAUWSdot3ehTeSKkHygKlIZ0LarqedCdrcfGZcrrNiK0MS/I="
+    },
+    "ephemeral": {
+      "d": "iZpkMoVfrTu6msGyUmU5+BbXml4Ql/avgXdCuXzOWSs=",
+      "public": "BGuZAP+KhFU9GPRiJe15KJqxLGbSH/P2bhfLdxTE0wDnWZvuKjx6tmAtND8CO7XAzV9yRLLCMWMK6JZIWYDBVkQ="
+    },
+    "sealed": {
+      "ephemeral_public": "BGuZAP+KhFU9GPRiJe15KJqxLGbSH/P2bhfLdxTE0wDnWZvuKjx6tmAtND8CO7XAzV9yRLLCMWMK6JZIWYDBVkQ=",
+      "ciphertext": "4fnmIDyF3grfsaGrDanj8gy1trlLEIGBgbN25dTnz5dqXrUoeWXVApetzG9AwGdPUdLRBbrv17vNAeVH",
+      "signature": "YIqEuxNlFhK2M74v/tdAv7635XJc4Z0KA6tTBy+OfbRli5SQF3ili7e5+b5c/+nPKh+9ooIblV7Oc3pxUbkm1A=="
+    }
+  },
+  "security_code": {
+    "call_id": "11111111-2222-4333-8444-555555555555",
+    "devices": [
+      {
+        "ecdh_public": "BLiHO0h1hxU3xYTtLYdMJwGzzJLgiCKkzy8BqYQOiQYBlZIGpUUZO02pmuw4Cryne39Mvt+EUKv8Nf5/XyxnLQc=",
+        "sign_public": "BDN57wXUAWYgZ041d5RUGOTaGy0oYNhJyaqVvvcGAUWSdot3ehTeSKkHygKlIZ0LarqedCdrcfGZcrrNiK0MS/I=",
+        "fingerprint": "43887e4ff8039bd01314e6a407a44b2bea236067c7d6257f4b1ea6df6c419815"
+      },
+      {
+        "ecdh_public": "BNpMaErKakH96WDF4AI0uzrj/ewWcKETY0KwedUIip/3RNacouox8K41x4jPQTtgXz/SQ0aw1Da5Tvoy/2AV9V0=",
+        "sign_public": "BIhGVk6vbujE2O6RUGAAubPfrulijrFrOVNF+HdmunKNg3O8KmMLLyJuqQjetHTskYBKyEiAbU+1ncz7Lp0rblE=",
+        "fingerprint": "0c27aaf5a0515ef355b3c8a04b16932f368d83434b6c7a5b2f3d02cf02045f7f"
+      }
+    ],
+    "code": "7572 5815 8207 9813 6957 1765"
+  }
 }

@@ -19,6 +19,7 @@ import (
 	"call-app/internal/calls"
 	"call-app/internal/db"
 	"call-app/internal/devices"
+	"call-app/internal/e2eekeys"
 	"call-app/internal/events"
 	"call-app/internal/invites"
 	"call-app/internal/push"
@@ -59,6 +60,7 @@ func main() {
 	webOrigins := flag.String("web-origins", os.Getenv("WEB_ORIGINS"), "comma-separated web pages, besides this server's own address, that may open the events socket, for example https://calls.vercel.app")
 	groupCalls := flag.Bool("group-calls", os.Getenv("GROUP_CALLS") == "on", "turn group calls on (env GROUP_CALLS=on); off, the server answers like before and hello.ok lists no group capability")
 	groupMin := flag.String("group-min-app-version", os.Getenv("GROUP_MIN_APP_VERSION"), "oldest registered app version that may be invited into a group call, for example 1.4.0+12; empty means no check")
+	e2ee := flag.Bool("e2ee", os.Getenv("E2EE_CALLS") == "on", "encrypt new calls end to end when everyone in them can (env E2EE_CALLS=on)")
 	publicWeb := flag.String("public-web-url", os.Getenv("PUBLIC_WEB_URL"), "address of the web app, used to write join links, for example https://calls.vercel.app")
 	maxPeople := flag.Int("max-people", envInt("ADMISSION_MAX_PEOPLE"), "most people who may be in calls at once, ringing ones included; 0 means no cap (env ADMISSION_MAX_PEOPLE)")
 	tcpPort := flag.Int("tcp-media-port", envInt("TCP_MEDIA_PORT"), "also serve media on this TCP port, for networks that block UDP; open it in both firewalls; 0 is off (env TCP_MEDIA_PORT)")
@@ -94,10 +96,15 @@ func main() {
 	invites.Routes(mux, invites.NewService(pool), service.Require)
 	deviceService := devices.NewService(pool)
 	devices.Routes(mux, deviceService, service.Require)
+	e2eekeys.Routes(mux, e2eekeys.NewService(pool), service.Require)
 	store, hub := calls.NewStore(pool), events.NewHub()
 	store.MaxPeople = *maxPeople
 	callEvents := events.NewServer(service, store, hub)
 	callEvents.GroupCalls, callEvents.GroupMinAppVersion = *groupCalls, *groupMin
+	callEvents.E2EE = *e2ee
+	if *e2ee {
+		log.Print("api: new calls are end-to-end encrypted when everyone in them can")
+	}
 	callEvents.LinkKey, callEvents.PublicWebURL = calls.NewLinkKey([]byte(key)), *publicWeb
 	if *groupCalls {
 		log.Printf("api: group calls are on (people cap %d, oldest app %q)", *maxPeople, *groupMin)

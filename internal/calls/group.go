@@ -57,7 +57,7 @@ type GroupCall struct {
 //
 // Connections are checked before anything about busy (T-SEC-05): a stranger, a made-up id and a busy stranger all get
 // ErrNotConnected, so a request cannot be used to learn about a person.
-func (s *Store) StartGroup(ctx context.Context, requestID, hostID string, inviteeIDs []string) (GroupCall, error) {
+func (s *Store) StartGroup(ctx context.Context, requestID, hostID string, inviteeIDs []string, opts ...StartOption) (GroupCall, error) {
 	hostID = strings.ToLower(hostID)
 	invitees := make([]string, len(inviteeIDs))
 	for i, id := range inviteeIDs {
@@ -117,9 +117,9 @@ func (s *Store) StartGroup(ctx context.Context, requestID, hostID string, invite
 
 		var callID string
 		if err := tx.QueryRow(ctx, `
-			INSERT INTO calls (initiator_id, host_id, kind, max_participants, state, state_deadline, participants_version)
-			VALUES ($1, $1, 'group', $2, 'ringing', now() + $3 * interval '1 microsecond', 1)
-			RETURNING id`, hostID, GroupMax, s.Timers.Ring.Microseconds()).Scan(&callID); err != nil {
+			INSERT INTO calls (initiator_id, host_id, kind, max_participants, state, state_deadline, participants_version, e2ee)
+			VALUES ($1, $1, 'group', $2, 'ringing', now() + $3 * interval '1 microsecond', 1, $4)
+			RETURNING id`, hostID, GroupMax, s.Timers.Ring.Microseconds(), options(opts).e2ee).Scan(&callID); err != nil {
 			return err
 		}
 

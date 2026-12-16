@@ -10,6 +10,8 @@ param(
   [ValidateSet('', 'on', 'off')][string]$GroupCalls = '',
   # TCP port for media on networks that block UDP (7881), "0" to turn it off; left out, the server keeps what it has.
   [ValidatePattern('^\d{0,5}$')][string]$TcpMediaPort = '',
+  # "on" or "off": encrypt new calls end to end when every app in them can; left out, the server keeps what it has.
+  [ValidateSet('', 'on', 'off')][string]$E2EE = '',
   # arm64 for the Ampere A1 shape, amd64 for the E2.1.Micro shape.
   [ValidateSet("arm64", "amd64")][string]$Arch = "arm64"
 )
@@ -46,7 +48,7 @@ if (Test-Path $firebase) {
 }
 
 # Windows line endings would stop bash.
-ssh -i $Key $Server ('sed -i ''s/\r$//'' call-upload/setup.sh call-upload/call-app.service call-upload/Caddyfile && sudo bash call-upload/setup.sh ' + $Domain + ' ''' + $WebOrigin + ''' ''' + $GroupCalls + ''' ''' + $TcpMediaPort + '''')
+ssh -i $Key $Server ('sed -i ''s/\r$//'' call-upload/setup.sh call-upload/call-app.service call-upload/Caddyfile && sudo bash call-upload/setup.sh ' + $Domain + ' ''' + $WebOrigin + ''' ''' + $GroupCalls + ''' ''' + $TcpMediaPort + ''' ''' + $E2EE + '''')
 if ($LASTEXITCODE -ne 0) { throw "setup on the server failed: read the lines above" }
 Write-Host ""
 Write-Host "Server: https://$Domain"

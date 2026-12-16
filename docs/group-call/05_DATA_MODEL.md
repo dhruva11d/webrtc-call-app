@@ -183,10 +183,10 @@ ALTER TABLE calls ADD COLUMN e2ee boolean NOT NULL DEFAULT false;
 
 -- public halves only; the private halves never leave the device
 CREATE TABLE device_keys (
-    device_id    uuid        PRIMARY KEY REFERENCES devices ON DELETE CASCADE,  -- same type as devices.id
+    device_id    uuid        PRIMARY KEY,  -- chosen by the app; no FK: a browser has no row in devices
     user_id      uuid        NOT NULL REFERENCES users ON DELETE CASCADE,
-    ecdh_public  bytea       NOT NULL CHECK (octet_length(ecdh_public) BETWEEN 32 AND 100),
-    sign_public  bytea       NOT NULL CHECK (octet_length(sign_public) BETWEEN 32 AND 100),
+    ecdh_public  bytea       NOT NULL CHECK (octet_length(ecdh_public) = 65),
+    sign_public  bytea       NOT NULL CHECK (octet_length(sign_public) = 65),
     created_at   timestamptz NOT NULL DEFAULT now()
 );
 CREATE INDEX device_keys_user ON device_keys (user_id);
@@ -196,5 +196,6 @@ CREATE INDEX device_keys_user ON device_keys (user_id);
 - A new key for a device replaces the old row (a device that lost its keys registers again); the app then shows "security key
   changed" to people who had pinned the old one (`16` section 4.5).
 - `call_events` records only that a key was relayed (call, from device, to device, epoch), never its content.
-- Deleting a device or an account deletes its public keys (the cascades above).
+- Deleting an account deletes its public keys (the cascade above). `devices` holds only Android push registrations, so
+  `device_keys` does not reference it.
 - Tests: T-E2EE-03 (the server's stored data and logs hold no key), T-DATA-01 repeated with `0005` applied.

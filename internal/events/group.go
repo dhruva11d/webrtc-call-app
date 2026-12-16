@@ -64,6 +64,9 @@ func (t tell) snapshot(ctx context.Context, callID string) {
 	}
 	t.seats(snap)
 	m := snapshotMsg(snap, "call.participants")
+	if d, ok := t.N.(interface{ Device(string) string }); ok {
+		m = withDevices(m, d.Device)
+	}
 	for _, p := range snap.Participants {
 		if p.Status == "joined" {
 			t.N.SendGroup(p.UserID, m)
@@ -134,8 +137,11 @@ func (s *Server) groupMedia(ctx context.Context, callID, userID string) (groupAc
 	}
 	for _, p := range snap.Participants {
 		if p.UserID == strings.ToLower(userID) && p.Status == "joined" && p.Seat != nil {
+			if snap.E2EE && s.Hub.Device(p.UserID) == "" {
+				return groupAccepted{}, false
+			}
 			s.tell().seats(snap)
-			return groupAccepted{V: version, Type: "call.accepted", CallID: snap.CallID, Kind: "group",
+			return groupAccepted{V: version, Type: "call.accepted", CallID: snap.CallID, Kind: "group", E2EE: snap.E2EE,
 				Media: s.Media.ForGroup(snap.MediaRoom, p.UserID, *p.Seat)}, true
 		}
 	}
@@ -314,7 +320,7 @@ func (s *Server) startGroup(ctx context.Context, c *client, id auth.Identity, m 
 	if s.refuseOldApps(ctx, c, m.ID, known) {
 		return
 	}
-	g, err := s.Calls.StartGroup(ctx, m.ID, id.UserID, m.ToUserIDs)
+	g, err := s.Calls.StartGroup(ctx, m.ID, id.UserID, m.ToUserIDs, calls.Encrypted(s.encryptNew(ctx, c, m, known)))
 	if err != nil {
 		s.reject(c, m.ID, err)
 		return
@@ -401,6 +407,17 @@ func (s *Server) inviteGroup(ctx context.Context, c *client, id auth.Identity, m
 	}
 	if s.refuseOldApps(ctx, c, m.ID, who) {
 		return
+	}
+	// Somebody who cannot encrypt is not invited into an encrypted call.
+	if on, err := s.Calls.IsEncrypted(ctx, m.CallID, id.UserID); err == nil && on {
+		for _, u := range who {
+			if _, online := s.Hub.Caps(u); online && s.Hub.Device(u) == "" {
+				f := fail(m.ID, "e2ee_required", "")
+				f.Users = []string{u}
+				c.sendJSON(f)
+				return
+			}
+		}
 	}
 	g, outcome, err := s.Calls.Invite(ctx, m.CallID, id.UserID, m.UserID)
 	if err != nil {

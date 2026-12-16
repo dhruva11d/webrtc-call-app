@@ -32,6 +32,8 @@ type client struct {
 	done   chan struct{}
 	// caps are what the app said in hello ("group"). Set before the client is added to the hub, never changed after.
 	caps map[string]bool
+	// deviceID is set for an app that can encrypt, with registered keys. Set like caps.
+	deviceID string
 
 	once sync.Once
 	code int
@@ -140,6 +142,29 @@ func (h *Hub) SendGroup(userID string, msg any) {
 	if b, err := json.Marshal(msg); err == nil {
 		c.send(b)
 	}
+}
+
+// SendE2EE is Send for a key message: only an app that can encrypt is ever sent one.
+func (h *Hub) SendE2EE(userID string, msg any) {
+	h.mu.Lock()
+	c := h.clients[userID]
+	h.mu.Unlock()
+	if c == nil || !c.encrypts() {
+		return
+	}
+	if b, err := json.Marshal(msg); err == nil {
+		c.send(b)
+	}
+}
+
+// Device is the encryption device of a person's open socket, or "".
+func (h *Hub) Device(userID string) string {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if c := h.clients[userID]; c != nil {
+		return c.deviceID
+	}
+	return ""
 }
 
 // Caps are the capabilities of a person's open socket; online is false when they have none.

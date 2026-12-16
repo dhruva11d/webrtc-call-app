@@ -2,7 +2,7 @@
 # Runs on the Ubuntu VM; deploy.ps1 uploads this folder and starts it. Safe to run again: secrets and
 # the database are kept, the program is replaced and restarted.
 set -euo pipefail
-domain="${1:?usage: setup.sh DOMAIN [WEB_ORIGINS] [GROUP_CALLS on|off] [TCP_MEDIA_PORT, 0 for off]}"
+domain="${1:?usage: setup.sh DOMAIN [WEB_ORIGINS] [GROUP_CALLS on|off] [TCP_MEDIA_PORT, 0 for off] [E2EE_CALLS on|off]}"
 here="$(dirname "$(readlink -f "$0")")"
 export DEBIAN_FRONTEND=noninteractive
 
@@ -64,8 +64,9 @@ max_people="$(old ADMISSION_MAX_PEOPLE)"
 public_web_url="${web_origins%%,*}"
 tcp_port="${4:-$(old TCP_MEDIA_PORT)}"
 tcp_port="${tcp_port:-0}"
-printf 'DOMAIN=%s\nPUBLIC_IP=%s\nWEB_ORIGINS=%s\nGROUP_CALLS=%s\nADMISSION_MAX_PEOPLE=%s\nGROUP_MIN_APP_VERSION=1.1.0\nPUBLIC_WEB_URL=%s\nTCP_MEDIA_PORT=%s\n' \
-  "$domain" "$public_ip" "$web_origins" "${group_calls:-off}" "${max_people:-30}" "${public_web_url:-https://$domain}" "$tcp_port" >/etc/call-app.net
+e2ee_calls="${5:-$(old E2EE_CALLS)}"
+printf 'DOMAIN=%s\nPUBLIC_IP=%s\nWEB_ORIGINS=%s\nGROUP_CALLS=%s\nADMISSION_MAX_PEOPLE=%s\nGROUP_MIN_APP_VERSION=1.1.0\nPUBLIC_WEB_URL=%s\nTCP_MEDIA_PORT=%s\nE2EE_CALLS=%s\n' \
+  "$domain" "$public_ip" "$web_origins" "${group_calls:-off}" "${max_people:-30}" "${public_web_url:-https://$domain}" "$tcp_port" "${e2ee_calls:-off}" >/etc/call-app.net
 
 install -d -m 755 /opt/call-app
 install -d -m 750 -o callapp -g callapp /opt/call-app/db

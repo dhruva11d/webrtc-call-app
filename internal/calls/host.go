@@ -196,7 +196,7 @@ func (s *Store) Link(ctx context.Context, callID, hostID, action string) (enable
 // version. A wrong, old or switched-off link and an ended call give the same answer.
 //
 // Order: the link, then removed, then room, and only then busy.
-func (s *Store) JoinByLink(ctx context.Context, callID, userID string, tokenOK func(version int) bool) (out GroupCall, err error) {
+func (s *Store) JoinByLink(ctx context.Context, callID, userID string, tokenOK func(version int) bool, opts ...JoinOption) (out GroupCall, err error) {
 	callID, userID = strings.ToLower(callID), strings.ToLower(userID)
 	if !validIDs(callID, userID) {
 		return GroupCall{}, ErrLinkInvalid
@@ -206,11 +206,11 @@ func (s *Store) JoinByLink(ctx context.Context, callID, userID string, tokenOK f
 			return err
 		}
 		var kind, state string
-		var enabled bool
+		var enabled, encrypted bool
 		var version int
 		var before int64
-		err := tx.QueryRow(ctx, "SELECT kind, state, link_enabled, link_version, participants_version FROM calls WHERE id = $1 FOR UPDATE", callID).
-			Scan(&kind, &state, &enabled, &version, &before)
+		err := tx.QueryRow(ctx, "SELECT kind, state, link_enabled, link_version, participants_version, e2ee FROM calls WHERE id = $1 FOR UPDATE", callID).
+			Scan(&kind, &state, &enabled, &version, &before, &encrypted)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return ErrLinkInvalid
 		}
@@ -226,6 +226,10 @@ func (s *Store) JoinByLink(ctx context.Context, callID, userID string, tokenOK f
 		}
 		if blocked {
 			return ErrRemoved
+		}
+		// Asked only now, so a wrong link learns nothing about the call.
+		if encrypted && cannotEncrypt(opts) {
+			return ErrE2EERequired
 		}
 		var status string
 		var open bool

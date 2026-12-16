@@ -116,9 +116,13 @@ func (s *Server) joinByLink(ctx context.Context, c *client, id auth.Identity, m 
 		return
 	}
 	callID, token := strings.ToLower(m.CallID), []byte(strings.ToUpper(m.LinkToken))
+	var can []calls.JoinOption
+	if !c.encrypts() {
+		can = append(can, calls.WithoutEncryption)
+	}
 	g, err := s.Calls.JoinByLink(ctx, callID, id.UserID, func(ver int) bool {
 		return s.LinkKey != nil && subtle.ConstantTimeCompare(token, []byte(calls.LinkToken(s.LinkKey, callID, ver))) == 1
-	})
+	}, can...)
 	if err != nil {
 		s.reject(c, m.ID, err)
 		return

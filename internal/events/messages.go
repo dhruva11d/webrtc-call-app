@@ -27,6 +27,12 @@ type inbound struct {
 	Action    string   `json:"action"`
 	// LinkToken is a key to a call: never logged.
 	LinkToken string `json:"link_token"`
+	// End-to-end encryption (docs/group-call/16). Envelopes are never logged.
+	DeviceID string   `json:"device_id"`
+	E2EE     *bool    `json:"e2ee"`
+	Epoch    int      `json:"epoch"`
+	To       []keyFor `json:"to"`
+	Again    bool     `json:"again"`
 }
 
 type person struct {
@@ -123,6 +129,7 @@ type groupAccepted struct {
 	CallID string               `json:"call_id"`
 	Kind   string               `json:"kind"`
 	Media  mediatoken.GroupInfo `json:"media"`
+	E2EE   bool                 `json:"e2ee,omitempty"`
 }
 
 // accepted tells a person how to join the media room. Each person gets their own, with their own ticket.
@@ -131,6 +138,10 @@ type accepted struct {
 	Type   string          `json:"type"`
 	CallID string          `json:"call_id"`
 	Media  mediatoken.Info `json:"media"`
+	// Only for an encrypted call: who makes the keys (the caller) and which device the other person is on.
+	E2EE         bool   `json:"e2ee,omitempty"`
+	LeaderID     string `json:"leader_id,omitempty"`
+	PeerDeviceID string `json:"peer_device_id,omitempty"`
 }
 
 type participantJSON struct {
@@ -142,6 +153,7 @@ type participantJSON struct {
 	CameraOff bool       `json:"camera_off"`
 	JoinedAt  *time.Time `json:"joined_at,omitempty"`
 	Media     string     `json:"media"`
+	DeviceID  string     `json:"device_id,omitempty"`
 }
 
 // snapshotJSON is call.participants, and also the group call inside hello.ok (open_call) and GET /v1/calls/{id}.
@@ -157,10 +169,11 @@ type snapshotJSON struct {
 	HostID       string            `json:"host_id"`
 	Max          int               `json:"max"`
 	Participants []participantJSON `json:"participants"`
+	E2EE         bool              `json:"e2ee,omitempty"`
 }
 
 func snapshotMsg(s calls.Snapshot, typ string) snapshotJSON {
-	out := snapshotJSON{V: version, Type: typ, CallID: s.CallID, Kind: s.Kind, State: s.State, Version: s.Version, HostID: s.HostID, Max: s.Max,
+	out := snapshotJSON{V: version, Type: typ, CallID: s.CallID, Kind: s.Kind, State: s.State, Version: s.Version, HostID: s.HostID, Max: s.Max, E2EE: s.E2EE,
 		Participants: make([]participantJSON, 0, len(s.Participants))}
 	for _, p := range s.Participants {
 		out.Participants = append(out.Participants, participantJSON{UserID: p.UserID, Name: p.Name, Seat: p.Seat, Status: p.Status,

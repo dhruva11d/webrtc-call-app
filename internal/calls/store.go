@@ -63,6 +63,8 @@ type Call struct {
 	CallerID, CalleeID string
 	// MediaRoom is the SFU room of this call: one per call, never reused.
 	MediaRoom string
+	// E2EE is fixed when the call is made.
+	E2EE bool
 	// Changed is true when this request moved the call to a new state (a deadline that had passed
 	// counts). A repeat or a refused request leaves it false, so the other person is told only once.
 	Changed bool
@@ -98,7 +100,7 @@ type querier interface {
 
 // Start rings the callee. A busy callee gives a call that is already ended with reason busy. Sending the
 // same requestID again returns the same call, whatever state it has reached by then.
-func (s *Store) Start(ctx context.Context, requestID, callerID, calleeID string) (Call, error) {
+func (s *Store) Start(ctx context.Context, requestID, callerID, calleeID string, opts ...StartOption) (Call, error) {
 	callerID, calleeID = strings.ToLower(callerID), strings.ToLower(calleeID)
 	if callerID == calleeID {
 		return Call{}, ErrSelfCall
@@ -111,7 +113,7 @@ func (s *Store) Start(ctx context.Context, requestID, callerID, calleeID string)
 		return Call{}, ErrInvalid
 	}
 	for range 3 {
-		call, existing, err := s.insert(ctx, requestID, callerID, calleeID, StateRinging, "")
+		call, existing, err := s.insert(ctx, requestID, callerID, calleeID, StateRinging, "", options(opts).e2ee)
 		if !isOpenCallConflict(err) {
 			call.Changed = err == nil && !existing
 			return call, err
@@ -130,7 +132,7 @@ func (s *Store) Start(ctx context.Context, requestID, callerID, calleeID string)
 			return Call{}, err
 		}
 		if busy {
-			call, _, err := s.insert(ctx, requestID, callerID, calleeID, StateEnded, ReasonBusy)
+			call, _, err := s.insert(ctx, requestID, callerID, calleeID, StateEnded, ReasonBusy, options(opts).e2ee)
 			return call, err
 		}
 		// The call that was in the way ended in the meantime: try again.
@@ -138,8 +140,8 @@ func (s *Store) Start(ctx context.Context, requestID, callerID, calleeID string)
 	return Call{}, fmt.Errorf("could not start the call: the users kept changing state")
 }
 
-func (s *Store) insert(ctx context.Context, requestID, callerID, calleeID, state, reason string) (call Call, existing bool, err error) {
-	call = Call{State: state, EndReason: reason, CallerID: callerID, CalleeID: calleeID}
+func (s *Store) insert(ctx context.Context, requestID, callerID, calleeID, state, reason string, e2ee bool) (call Call, existing bool, err error) {
+	call = Call{State: state, EndReason: reason, CallerID: callerID, CalleeID: calleeID, E2EE: e2ee}
 	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		if state != StateEnded {
 			if err := s.lockAdmission(ctx, tx); err != nil {
@@ -176,11 +178,11 @@ func (s *Store) insert(ctx context.Context, requestID, callerID, calleeID, state
 			return ErrNotConnected
 		}
 		err := tx.QueryRow(ctx, `
-			INSERT INTO calls (initiator_id, state, end_reason, ended_at, state_deadline)
+			INSERT INTO calls (initiator_id, state, end_reason, ended_at, state_deadline, e2ee)
 			VALUES ($1, $2, nullif($3, ''),
 			        CASE WHEN $2 = 'ended' THEN now() END,
-			        CASE WHEN $2 = 'ringing' THEN now() + $4 * interval '1 microsecond' END)
-			RETURNING id`, callerID, state, reason, s.Timers.Ring.Microseconds()).Scan(&call.ID)
+			        CASE WHEN $2 = 'ringing' THEN now() + $4 * interval '1 microsecond' END, $5)
+			RETURNING id`, callerID, state, reason, s.Timers.Ring.Microseconds(), e2ee).Scan(&call.ID)
 		if err != nil {
 			return err
 		}
@@ -229,11 +231,11 @@ func (s *Store) hasOpenCall(ctx context.Context, userID string) (bool, error) {
 func loadCall(ctx context.Context, q querier, callID string) (Call, error) {
 	c := Call{ID: callID}
 	err := q.QueryRow(ctx, `
-		SELECT c.state, coalesce(c.end_reason, ''), caller.user_id, callee.user_id, c.media_room
+		SELECT c.state, coalesce(c.end_reason, ''), caller.user_id, callee.user_id, c.media_room, c.e2ee
 		FROM calls c
 		JOIN call_participants caller ON caller.call_id = c.id AND caller.role = 'caller'
 		JOIN call_participants callee ON callee.call_id = c.id AND callee.role = 'callee'
-		WHERE c.id = $1`, callID).Scan(&c.State, &c.EndReason, &c.CallerID, &c.CalleeID, &c.MediaRoom)
+		WHERE c.id = $1`, callID).Scan(&c.State, &c.EndReason, &c.CallerID, &c.CalleeID, &c.MediaRoom, &c.E2EE)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Call{}, ErrNotFound
 	}
@@ -481,7 +483,7 @@ func (s *Store) PurgeRequests(ctx context.Context) (int64, error) {
 }
 
 const viewSQL = `
-	SELECT c.id, c.state, coalesce(c.end_reason, ''), c.state_deadline, me.role, peer.user_id, u.display_name, c.created_at, c.media_room
+	SELECT c.id, c.state, coalesce(c.end_reason, ''), c.state_deadline, me.role, peer.user_id, u.display_name, c.created_at, c.media_room, c.e2ee
 	FROM calls c
 	JOIN call_participants me ON me.call_id = c.id AND me.user_id = $1
 	JOIN call_participants peer ON peer.call_id = c.id AND peer.user_id <> $1
@@ -489,7 +491,7 @@ const viewSQL = `
 
 func scanView(row pgx.Row, userID string) (View, error) {
 	var v View
-	if err := row.Scan(&v.ID, &v.State, &v.EndReason, &v.Deadline, &v.Role, &v.PeerID, &v.PeerName, &v.Created, &v.MediaRoom); err != nil {
+	if err := row.Scan(&v.ID, &v.State, &v.EndReason, &v.Deadline, &v.Role, &v.PeerID, &v.PeerName, &v.Created, &v.MediaRoom, &v.E2EE); err != nil {
 		return View{}, err
 	}
 	v.CallerID, v.CalleeID = userID, v.PeerID

@@ -220,3 +220,10 @@ The server reads the audio level (RFC 6464, `urn:ietf:params:rtp-hdrext:ssrc-aud
 `media.layers {call_id, need}` goes to each publisher: the layers to send, any of `q`, `h`, `f`, always the smallest ones first; `[]` means send no video. It is sent when it changes and again every 10 s. It follows what viewers **ask for** (`grid` q, `main` h, `full` f, a layer is dropped 5 s after nobody wants it), not what their lines can carry. An app switches encodings with `setParameters` (`active`), and asks for nothing else.
 
 **What a downlink is sent.** The want list gives the wish; the server fits it into the viewer's estimated line: everybody visible gets the small picture first, then upgrades by pinned, speaker, main, grid. A step down needs four readings in a row and is not undone for 10 s.
+
+## 11. End-to-end encryption (G6a, off unless the server runs with `E2EE_CALLS=on`)
+
+The messages, routes, limits and error codes are in `group-call/06_PROTOCOL.md` section 11; the key scheme and the frame
+format are in `group-call/16_E2EE_DESIGN.md`. In short: an app announces `e2ee` and its `device_id` in `hello`, registers its
+two public keys with `PUT /v1/e2ee/keys`, and gets the call key from the host in a `call.key` message that the server relays
+and does not store.

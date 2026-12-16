@@ -55,6 +55,8 @@ Item 9 (messages and `hello` capabilities) is done: `internal/events/group.go` (
 
 **G6 status (2026-12-16):** built with reduced tests: remove, end for all, host handover (from G1), the join link (make, new, off) and join by link, on the server, web and Android; a removed person cannot use the link again. The five-browser test covers join by link, remove and end for all. Not built: `POST /v1/calls/{id}/preview`, App Link, a block list the user can see or edit. Not checked: a real phone.
 
+**G2a status (2026-12-16):** built: the TCP media port (off by default), the limit of people on it, small pictures for a TCP viewer, the path in the statistics and the banner in the web and Android apps, the deploy setting. Checked with a headless TCP-only client (T-NET-01, 02) and with five Chrome users whose UDP addresses were removed from the SDP. Not checked: a real firewall (T-NET-03), a phone on TCP, delay on a lossy line, the Oracle rule. A refused person sees an ordinary connection failure, not "Network too restricted".
+
 *Size is **focused working days with AI help, plus or minus 40%**. It is the least certain number in this plan. About
 69 to 87 days in total with end-to-end encryption and the TCP path (75 to 95 if TURN over TLS on 443 is also built); at part-time pace that is roughly 14 to 18 calendar weeks. Before ADR 22 and 23 it was 52 to 66. G0 exists to shrink the
 uncertainty of G2 early.

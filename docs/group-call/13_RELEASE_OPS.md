@@ -5,7 +5,7 @@ real phones **safely**, how we see problems, and how we go back. Nothing here is
 
 ## 0. Release notes: group calls, app 1.1.0 (built 2026-12-16, not deployed)
 **New:** video calls with up to 10 people on web and Android: start one, add a person to a 1:1 call, three large tiles and "+N", all people, pin, the speaker is marked; the host can remove a person, end the call for everyone and share a join link.
-**Not in it:** group calls are **not end-to-end encrypted** (1:1 calls are as before); no TCP or TURN path, so some networks will not connect; no statistics panel in a group call on Android; no App Link (a link is pasted into the app).
+**Not in it:** group calls are **not end-to-end encrypted** (1:1 calls are as before); the TCP path for networks that block UDP is off until you open it (below), and there is no TURN, so some networks will not connect; no statistics panel in a group call on Android; no App Link (a link is pasted into the app).
 **Not tested:** no group call has run on a real phone, over a real network, on the server, or in a browser other than Chrome on one PC. There is no load test, so the limit of 30 people on the server at once is a guess.
 
 ### Deploy, in this order (you run each step)
@@ -19,6 +19,11 @@ real phones **safely**, how we see problems, and how we go back. Nothing here is
 4. Android, in `android-call-app`: `.\build-apk.ps1 -Server https://dhruva-calls.duckdns.org`; install `dist\call-cloud.apk` over the old app on every phone (do not uninstall).
 5. Turn group calls on: run step 2 again with `-GroupCalls on`. To turn them off: `-GroupCalls off` (the setting is kept across later deploys).
 6. Check with 2 phones and the browser: start a group call, everyone sees and hears everyone, one mutes, one leaves, remove one, join by link, end for all.
+
+### Later, optional: the TCP path for networks that block UDP
+1. Oracle console: the VM's subnet, Security List, add an ingress rule: source `0.0.0.0/0`, TCP, destination port `7881`.
+2. Run step 2 again with `-TcpMediaPort 7881`. To turn it off: `-TcpMediaPort 0`.
+3. Check from a network that blocks UDP: the call connects and the group screen says "Limited network: pictures are smaller".
 
 ## 1. Environments
 | Environment | What runs | Use |

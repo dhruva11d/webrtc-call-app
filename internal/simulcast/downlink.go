@@ -21,6 +21,7 @@ import (
 	"call-app/internal/bwe"
 	"call-app/internal/codec"
 	"call-app/internal/netem"
+	"call-app/internal/netpath"
 	"call-app/internal/red"
 	"call-app/internal/roomauth"
 	"call-app/internal/rtprewrite"
@@ -75,6 +76,7 @@ type downlink struct {
 	target   [SlotCount]string // the layer each slot is sent
 	asked    []time.Time       // when the last want lists arrived
 	up       bool              // the connection is established
+	tcp      bool              // media goes over TCP: small pictures only, and less of the estimate
 	closed   bool
 }
 
@@ -377,6 +379,22 @@ func (d *downlink) close() {
 	}
 }
 
+// path is told which way the media goes, and chooses the pictures again.
+func (d *downlink) path(tcp bool) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.tcp = tcp
+	d.allocate(time.Now(), true)
+}
+
+// wanted is what slot k should show at most: the viewer's wish, held to the small picture on TCP. The caller holds d.mu.
+func (d *downlink) wanted(k int) int {
+	if d.tcp {
+		return min(d.wants[k], 0)
+	}
+	return d.wants[k]
+}
+
 // add makes d the downlink of its person, closing the one they had before.
 func (rs *roomSet) add(d *downlink) bool {
 	rs.mu.Lock()
@@ -509,6 +527,7 @@ func newDownlink(rs *roomSet, room, name string, offer webrtc.SessionDescription
 	for k := range d.target {
 		d.target[k] = layerName(tierLayer["grid"])
 	}
+	netpath.Watch(pc, room+"/"+name, d.path)
 	answer, err := d.negotiate(offer)
 	if err != nil {
 		d.close()

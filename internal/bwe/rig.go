@@ -16,6 +16,7 @@ import (
 	"github.com/pion/webrtc/v4"
 
 	"call-app/internal/netem"
+	"call-app/internal/netpath"
 )
 
 const (
@@ -109,6 +110,7 @@ func NewRigAt(initial int) (*Rig, error) {
 	se := webrtc.SettingEngine{}
 	se.SetICEUDPMux(mux)
 	se.SetNetworkTypes([]webrtc.NetworkType{webrtc.NetworkTypeUDP4})
+	netpath.Configure(&se)
 	if PublicIP != "" {
 		se.SetNAT1To1IPs([]string{PublicIP}, webrtc.ICECandidateTypeHost)
 	}

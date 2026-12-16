@@ -196,6 +196,9 @@ The same object is returned by `GET /v1/calls/{call_id}` for a person in a group
 
 Anyone but the host gets `not_host`. A wrong, old or switched-off link, and a link to an ended call, all get `link_invalid`. A removed person gets `removed`; a full call `call_full`. The token is a key to the call: it is never logged, and in the URL it is after `#`, which a browser does not send to any server. Not built: the preview endpoint, and App Links on Android (a link is pasted into the app).
 
+### A network that blocks UDP (G2a)
+With `TCP_MEDIA_PORT` set (7881 suggested; 0, the default, is off) every media connection can also be made over that one TCP port; no message changes, and ICE still prefers UDP. At most `MAX_TCP_PEERS` people (default 10) are on it at once: the next one's connection is closed. A group viewer on TCP is sent the small picture only, from 0.6 of its estimate. The apps read the path from their own statistics and say "Limited network: pictures are smaller". `media_path_total{path}` counts connections.
+
 ### Media of a group call (G2)
 **Ticket.** A joined person gets `call.accepted` with `kind: "group"` and `media: {sfu_url, token, room, publish_as, seat, slots: 10}` (no `watch`): the host right after `call.start`, an invitee after `call.accept`, and **both** people of a 1:1 call at the moment an invite turns it into a group call. `call.media` gives a new one to a joined person; to anyone else it answers with `call.state`. In a group call `media.state` from a phone is only acknowledged with `call.state`: the media server's own observation is what `participants[].media` shows (`connecting`, `connected`, `lost`).
 

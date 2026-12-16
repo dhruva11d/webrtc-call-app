@@ -9,6 +9,7 @@ import (
 	"call-app/internal/bwe"
 	"call-app/internal/calls"
 	"call-app/internal/mediatoken"
+	"call-app/internal/netpath"
 	"call-app/internal/roomauth"
 	"call-app/internal/rtc"
 	"call-app/internal/simulcast"
@@ -22,6 +23,8 @@ type MediaOptions struct {
 	PublicIP    string
 	ViewerPorts string
 	LogDir      string
+	TCPPort     int // media also on this TCP port, for networks that block UDP; 0 is off
+	MaxTCP      int // most people on it at once; 0 is the default
 }
 
 type roomCloser struct{}
@@ -52,6 +55,10 @@ func MountMedia(mux *http.ServeMux, s *Server, o MediaOptions, ctx context.Conte
 		return nil, err
 	}
 	bwe.PublicIP = o.PublicIP
+	// Before any connection is set up: each one is told about the port when it is made.
+	if err := netpath.Listen(o.TCPPort, o.MaxTCP); err != nil {
+		return nil, fmt.Errorf("tcp media port: %w", err)
+	}
 	simulcast.SetRoomCapacity(2) // 1:1 rooms; a group room is bounded by its seats
 	simulcast.Routes(mux, rtc.NewAPI(rtc.Options{UDPPort: o.UDPPort, PublicIP: o.PublicIP}), checker, o.LogDir, false)
 

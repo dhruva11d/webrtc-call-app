@@ -17,6 +17,7 @@ import (
 	"call-app/internal/adapt"
 	"call-app/internal/bwe"
 	"call-app/internal/codec"
+	"call-app/internal/netpath"
 	"call-app/internal/roomauth"
 	"call-app/internal/sdp"
 )
@@ -135,6 +136,8 @@ func SubscribeHandler(auth *roomauth.Auth) http.HandlerFunc {
 			},
 		}
 
+		// Not counted against the TCP limit: the same person's publisher is.
+		netpath.Watch(pc, "", nil)
 		pc.OnConnectionStateChange(func(s webrtc.PeerConnectionState) {
 			log.Printf("[sub %s] connection: %s", sub.tag(), s)
 			if s == webrtc.PeerConnectionStateConnected {

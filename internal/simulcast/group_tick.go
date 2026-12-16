@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"call-app/internal/alloc"
+	"call-app/internal/netpath"
 )
 
 // What a group room does on its own, ten times a second: who is speaking, what each viewer's line can carry, and
@@ -131,7 +132,7 @@ func (g *groupRoom) need(name string, seat, people int, downs map[string]*downli
 		}
 		viewers++
 		d.mu.Lock()
-		level = max(level, d.wants[seat])
+		level = max(level, d.wanted(seat))
 		d.mu.Unlock()
 	}
 	switch {
@@ -203,12 +204,15 @@ func (d *downlink) allocate(now time.Time, force bool) {
 		} else {
 			voice += alloc.SilentKbps
 		}
-		t := alloc.Tile{Want: d.wants[k], Pinned: d.pinned[k], Dominant: slot.source == dominant}
+		t := alloc.Tile{Want: d.wanted(k), Pinned: d.pinned[k], Dominant: slot.source == dominant}
 		t.Sending, t.Kbps = slot.sub.reg.sending(now)
 		tiles = append(tiles, t)
 		seats = append(seats, k)
 	}
 	estimate := d.estimate()
+	if d.tcp {
+		estimate *= netpath.TCPShare
+	}
 	current := make([]int, len(tiles))
 	sent := voice
 	for i, k := range seats {

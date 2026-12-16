@@ -1,6 +1,7 @@
 package simulcast
 
 import (
+	"call-app/internal/netpath"
 	"call-app/internal/red"
 	"call-app/internal/rtc"
 	"encoding/hex"
@@ -57,6 +58,7 @@ func PublishHandler(api *webrtc.API, auth *roomauth.Auth) http.HandlerFunc {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return
 		}
+		netpath.Watch(pc, room+"/"+user, nil)
 		pc.OnConnectionStateChange(func(s webrtc.PeerConnectionState) {
 			log.Printf("simulcast publisher %s/%s connection: %s", room, user, s)
 			if s == webrtc.PeerConnectionStateFailed || s == webrtc.PeerConnectionStateClosed {

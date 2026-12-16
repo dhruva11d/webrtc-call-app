@@ -2,7 +2,7 @@
 # Runs on the Ubuntu VM; deploy.ps1 uploads this folder and starts it. Safe to run again: secrets and
 # the database are kept, the program is replaced and restarted.
 set -euo pipefail
-domain="${1:?usage: setup.sh DOMAIN [WEB_ORIGINS] [GROUP_CALLS on|off]}"
+domain="${1:?usage: setup.sh DOMAIN [WEB_ORIGINS] [GROUP_CALLS on|off] [TCP_MEDIA_PORT, 0 for off]}"
 here="$(dirname "$(readlink -f "$0")")"
 export DEBIAN_FRONTEND=noninteractive
 
@@ -62,8 +62,10 @@ old() { [ -f /etc/call-app.net ] && sed -n "s/^$1=//p" /etc/call-app.net || true
 group_calls="${3:-$(old GROUP_CALLS)}"
 max_people="$(old ADMISSION_MAX_PEOPLE)"
 public_web_url="${web_origins%%,*}"
-printf 'DOMAIN=%s\nPUBLIC_IP=%s\nWEB_ORIGINS=%s\nGROUP_CALLS=%s\nADMISSION_MAX_PEOPLE=%s\nGROUP_MIN_APP_VERSION=1.1.0\nPUBLIC_WEB_URL=%s\n' \
-  "$domain" "$public_ip" "$web_origins" "${group_calls:-off}" "${max_people:-30}" "${public_web_url:-https://$domain}" >/etc/call-app.net
+tcp_port="${4:-$(old TCP_MEDIA_PORT)}"
+tcp_port="${tcp_port:-0}"
+printf 'DOMAIN=%s\nPUBLIC_IP=%s\nWEB_ORIGINS=%s\nGROUP_CALLS=%s\nADMISSION_MAX_PEOPLE=%s\nGROUP_MIN_APP_VERSION=1.1.0\nPUBLIC_WEB_URL=%s\nTCP_MEDIA_PORT=%s\n' \
+  "$domain" "$public_ip" "$web_origins" "${group_calls:-off}" "${max_people:-30}" "${public_web_url:-https://$domain}" "$tcp_port" >/etc/call-app.net
 
 install -d -m 755 /opt/call-app
 install -d -m 750 -o callapp -g callapp /opt/call-app/db
@@ -78,6 +80,10 @@ sed "s/CALL_DOMAIN/$domain/" "$here/Caddyfile" >/etc/caddy/Caddyfile
 for rule in "-p tcp --dport 80" "-p tcp --dport 443" "-p udp --dport 50000:50100"; do
   iptables -C INPUT $rule -j ACCEPT 2>/dev/null || iptables -I INPUT $rule -j ACCEPT
 done
+if [ "$tcp_port" != 0 ]; then
+  iptables -C INPUT -p tcp --dport "$tcp_port" -j ACCEPT 2>/dev/null || iptables -I INPUT -p tcp --dport "$tcp_port" -j ACCEPT
+  echo "TCP media is on port $tcp_port. It also needs an ingress rule for that TCP port in the Oracle console."
+fi
 netfilter-persistent save
 
 systemctl daemon-reload

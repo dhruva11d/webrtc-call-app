@@ -61,6 +61,8 @@ func main() {
 	groupMin := flag.String("group-min-app-version", os.Getenv("GROUP_MIN_APP_VERSION"), "oldest registered app version that may be invited into a group call, for example 1.4.0+12; empty means no check")
 	publicWeb := flag.String("public-web-url", os.Getenv("PUBLIC_WEB_URL"), "address of the web app, used to write join links, for example https://calls.vercel.app")
 	maxPeople := flag.Int("max-people", envInt("ADMISSION_MAX_PEOPLE"), "most people who may be in calls at once, ringing ones included; 0 means no cap (env ADMISSION_MAX_PEOPLE)")
+	tcpPort := flag.Int("tcp-media-port", envInt("TCP_MEDIA_PORT"), "also serve media on this TCP port, for networks that block UDP; open it in both firewalls; 0 is off (env TCP_MEDIA_PORT)")
+	maxTCP := flag.Int("max-tcp-peers", envInt("MAX_TCP_PEERS"), "most people on the TCP media port at once; 0 means 10 (env MAX_TCP_PEERS)")
 	flag.Parse()
 
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
@@ -119,7 +121,8 @@ func main() {
 		}
 		var err error
 		rooms, err = events.MountMedia(mux, callEvents, events.MediaOptions{Secret: secret, SFUURL: url,
-			UDPPort: *udpPort, PublicIP: *publicIP, ViewerPorts: *viewerPorts, LogDir: *logDir}, stop)
+			UDPPort: *udpPort, PublicIP: *publicIP, ViewerPorts: *viewerPorts, LogDir: *logDir,
+			TCPPort: *tcpPort, MaxTCP: *maxTCP}, stop)
 		if err != nil {
 			log.Fatal(err)
 		}

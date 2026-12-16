@@ -1,6 +1,7 @@
 package rtc
 
 import (
+	"call-app/internal/netpath"
 	"call-app/internal/red"
 	"fmt"
 	"log"
@@ -63,6 +64,7 @@ func NewAPI(opts Options) *webrtc.API {
 		se.SetNetworkTypes([]webrtc.NetworkType{webrtc.NetworkTypeUDP4})
 		log.Printf("media: all connections share udp port %d", opts.UDPPort)
 	}
+	netpath.Configure(&se)
 	if opts.PublicIP != "" {
 		se.SetNAT1To1IPs([]string{opts.PublicIP}, webrtc.ICECandidateTypeHost)
 		log.Printf("media: advertising public ip %s", opts.PublicIP)

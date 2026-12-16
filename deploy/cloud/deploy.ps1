@@ -8,6 +8,8 @@ param(
   [ValidatePattern('^(https://[A-Za-z0-9.-]+(,https://[A-Za-z0-9.-]+)*)?$')][string]$WebOrigin = '',
   # "on" or "off" turns group calls on or off; left out, the server keeps what it has (off at first).
   [ValidateSet('', 'on', 'off')][string]$GroupCalls = '',
+  # TCP port for media on networks that block UDP (7881), "0" to turn it off; left out, the server keeps what it has.
+  [ValidatePattern('^\d{0,5}$')][string]$TcpMediaPort = '',
   # arm64 for the Ampere A1 shape, amd64 for the E2.1.Micro shape.
   [ValidateSet("arm64", "amd64")][string]$Arch = "arm64"
 )
@@ -44,7 +46,7 @@ if (Test-Path $firebase) {
 }
 
 # Windows line endings would stop bash.
-ssh -i $Key $Server ('sed -i ''s/\r$//'' call-upload/setup.sh call-upload/call-app.service call-upload/Caddyfile && sudo bash call-upload/setup.sh ' + $Domain + ' ''' + $WebOrigin + ''' ''' + $GroupCalls + '''')
+ssh -i $Key $Server ('sed -i ''s/\r$//'' call-upload/setup.sh call-upload/call-app.service call-upload/Caddyfile && sudo bash call-upload/setup.sh ' + $Domain + ' ''' + $WebOrigin + ''' ''' + $GroupCalls + ''' ''' + $TcpMediaPort + '''')
 if ($LASTEXITCODE -ne 0) { throw "setup on the server failed: read the lines above" }
 Write-Host ""
 Write-Host "Server: https://$Domain"

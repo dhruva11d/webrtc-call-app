@@ -8,6 +8,7 @@ import (
 	"sort"
 	"strings"
 
+	"call-app/internal/netpath"
 	"call-app/internal/roomauth"
 )
 
@@ -141,6 +142,9 @@ func (rs *roomSet) collect() *exposition {
 			e.add("sfu_viewer_layer", "Layer a viewer currently receives (value is always 1).", "gauge", 1, append(l, "layer", p.Layer, "policy", p.Policy)...)
 		}
 	}
+	udp, tcp := netpath.Totals()
+	e.add("media_path_total", "Media connections that came up, by the way they go.", "counter", float64(udp), "path", "udp")
+	e.add("media_path_total", "Media connections that came up, by the way they go.", "counter", float64(tcp), "path", "tcp")
 	e.add("sfu_publishers_live", "Publishers with at least one live layer.", "gauge", float64(livePubs))
 	e.add("sfu_viewers_total", "All subscribed viewers.", "gauge", float64(totalViewers))
 	var m runtime.MemStats

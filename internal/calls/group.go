@@ -289,27 +289,32 @@ func (s *Store) AcceptGroup(ctx context.Context, callID, userID string) (GroupCa
 		if me.late {
 			return closeInvite(ctx, tx, callID, userID, "missed")
 		}
-		seatNo, err := lowestFreeSeat(ctx, tx, callID)
-		if err != nil {
-			return err
-		}
-		if _, err := tx.Exec(ctx, `
-			UPDATE call_participants SET status = 'joined', seat = $3, joined_at = now(), invite_deadline = NULL,
-			       media_state = CASE WHEN $4 THEN 'connecting' ELSE media_state END, lost_at = CASE WHEN $4 THEN now() END
-			WHERE call_id = $1 AND user_id = $2`, callID, userID, seatNo, s.AwaitMedia); err != nil {
-			return err
-		}
-		if _, err := tx.Exec(ctx, `
-			UPDATE calls SET participants_version = participants_version + 1, answered_at = coalesce(answered_at, now()),
-			                 state = 'active', state_deadline = NULL
-			WHERE id = $1`, callID); err != nil {
-			return err
-		}
-		if err := settleAlone(ctx, tx, callID); err != nil {
-			return err
-		}
-		return addEvent(ctx, tx, callID, "accepted", userID)
+		return s.seatPerson(ctx, tx, callID, userID)
 	})
+}
+
+// seatPerson puts an invited person in the call: the lowest free seat, joined now, and the call is active.
+func (s *Store) seatPerson(ctx context.Context, tx pgx.Tx, callID, userID string) error {
+	seatNo, err := lowestFreeSeat(ctx, tx, callID)
+	if err != nil {
+		return err
+	}
+	if _, err := tx.Exec(ctx, `
+		UPDATE call_participants SET status = 'joined', seat = $3, joined_at = now(), invite_deadline = NULL,
+		       media_state = CASE WHEN $4 THEN 'connecting' ELSE media_state END, lost_at = CASE WHEN $4 THEN now() END
+		WHERE call_id = $1 AND user_id = $2`, callID, userID, seatNo, s.AwaitMedia); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(ctx, `
+		UPDATE calls SET participants_version = participants_version + 1, answered_at = coalesce(answered_at, now()),
+		                 state = 'active', state_deadline = NULL
+		WHERE id = $1`, callID); err != nil {
+		return err
+	}
+	if err := settleAlone(ctx, tx, callID); err != nil {
+		return err
+	}
+	return addEvent(ctx, tx, callID, "accepted", userID)
 }
 
 // DeclineGroup answers an invite with no. It frees the person; the call goes on for the others.
@@ -395,6 +400,9 @@ func (s *Store) Invite(ctx context.Context, callID, inviterID, inviteeID string)
 		if !connected {
 			return ErrNotConnected
 		}
+		if err := liftBlock(ctx, tx, callID, inviterID, inviteeID); err != nil {
+			return err
+		}
 		if kind == "direct" && state != StateActive {
 			return ErrInvalid
 		}
@@ -454,6 +462,21 @@ func (s *Store) Invite(ctx context.Context, callID, inviterID, inviteeID string)
 		return GroupCall{}, "", err
 	}
 	return out, outcome, nil
+}
+
+// liftBlock: a person the host removed can only be brought back by the host adding them.
+func liftBlock(ctx context.Context, tx pgx.Tx, callID, inviterID, inviteeID string) error {
+	var blocked, host bool
+	if err := tx.QueryRow(ctx, `
+		SELECT EXISTS (SELECT 1 FROM call_blocks WHERE call_id = $1 AND user_id = $2), coalesce(host_id = $3, false)
+		FROM calls WHERE id = $1`, callID, inviteeID, inviterID).Scan(&blocked, &host); err != nil || !blocked {
+		return err
+	}
+	if !host {
+		return ErrRemoved
+	}
+	_, err := tx.Exec(ctx, "DELETE FROM call_blocks WHERE call_id = $1 AND user_id = $2", callID, inviteeID)
+	return err
 }
 
 // addInvitee does the writes of an invite and reports whether the person was rung (false: they are busy elsewhere).

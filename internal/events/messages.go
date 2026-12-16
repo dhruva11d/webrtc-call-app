@@ -24,6 +24,9 @@ type inbound struct {
 	Caps      []string `json:"caps"`
 	ToUserIDs []string `json:"to_user_ids"`
 	UserID    string   `json:"user_id"`
+	Action    string   `json:"action"`
+	// LinkToken is a key to a call: never logged.
+	LinkToken string `json:"link_token"`
 }
 
 type person struct {

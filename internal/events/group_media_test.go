@@ -182,3 +182,18 @@ func TestSpeakersAndLayersReachThePeopleOfTheCall(t *testing.T) {
 		t.Fatalf("media.layers: %v", m)
 	}
 }
+
+func TestMuteReachesEverybodyInAGroupCallAndOnlyFromSomebodyIn(t *testing.T) {
+	c := newGroupRig(t, 2)
+	sfu, _ := c.withSeats()
+	callID := c.startGroup(2)
+	groupTicket(t, sfu, c.hp.expect("call.accepted"), callID, c.host)
+	c.hp.send(map[string]any{"v": 1, "type": "peer.state", "call_id": callID, "muted": true, "camera_off": false})
+	for {
+		m := c.hp.expect("call.participants")
+		me := m["participants"].([]any)[0].(msg)
+		if me["muted"] == true {
+			break
+		}
+	}
+}

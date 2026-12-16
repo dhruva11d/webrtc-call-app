@@ -41,7 +41,7 @@ or `call.end_all`).
 | `call.participants` | the snapshot in `05` section 6 | every joined person, on every change; and in `hello.ok` as part of `open_call` |
 | `call.speaking` | `call_id`, `seq`, `dominant` (user id or null), `active` (user ids) | every joined person, only on change, at most 5 per second |
 | `call.removed` | `call_id` | the removed person, then their socket stays open for the home screen |
-| `call.link` | `call_id`, `enabled`, `url` (only for `get`, `reset`, `on`) | the host who asked |
+| `call.link` | `call_id`, `enabled`, `link` (`CALLID.TOKEN`), `url` (both only while the link is on; `url` only when the server knows the web address) | the host who asked |
 | `media.layers` | `call_id`, `need`: array of `q`, `h`, `f` | each publisher; the full current need, repeated when it changes |
 | `error` | `reply_to`, `code` (table 5) | the sender |
 

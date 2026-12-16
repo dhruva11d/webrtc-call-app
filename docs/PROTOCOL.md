@@ -156,7 +156,7 @@ When a ring ends without an answer (the caller cancelled, or nobody answered in 
 
 The phone removes the ringing notification and shows "missed call". A call the callee declined sends nothing.
 
-## 10. Group calls (draft: foundation built in G1, media in G2; no web or Android screens yet)
+## 10. Group calls (draft: server G1 to G3 and G6, web and Android screens; not deployed)
 Everything above still holds and no existing message changes meaning (T-COMP-01 replays a recorded 1:1 log against the new server). Design: `group-call/06_PROTOCOL.md`; this section is what the server really does today. A group call is a call with 3 to 10 people; the host is the person who started it.
 
 **Switch and capabilities.** The server flag `GROUP_CALLS=on` (or `-group-calls`) turns group calls on. `hello` may carry `caps`, a list of strings; `"group"` means the app can be in a group call. `hello.ok` gains `server_caps`: `["group"]` when the flag is on, `[]` otherwise (an app that does not see `group` hides its group screens). With the flag off every group request gets `error unavailable`. An app that did not say `group` is **never sent a group message** (`call.participants`, a group `call.incoming`, a group `call.state`) and its own group requests get `bad_request`.
@@ -168,7 +168,7 @@ Everything above still holds and no existing message changes meaning (T-COMP-01 
 | `call.invite` | `id`, `call_id`, `user_id` | a joined person adds one connection; on a 1:1 call that is `active` it becomes a group call. 10 a minute per person. A repeat, or a person already in, changes nothing |
 | `call.leave` | `id`, `call_id` | a joined person leaves a group call; on a 1:1 call it is `wrong_kind` |
 
-`call.accept`, `call.decline` and `call.received` work on group calls too. `call.cancel` on a group call is allowed only for the host while the call is still `ringing` (nobody has answered); it is a leave and ends the call `cancelled`. `call.end` on a group call is `wrong_kind`. Requests about a call the person is not in, or about a person who has only been invited, are `not_found` (the same answer as for a call that does not exist), not `not_in_call`.
+`peer.state {call_id, muted, camera_off}` in a group call is stored, and everybody sees it in the next `call.participants` (`participants[].muted`, `camera_off`). `call.accept`, `call.decline` and `call.received` work on group calls too. `call.cancel` on a group call is allowed only for the host while the call is still `ringing` (nobody has answered); it is a leave and ends the call `cancelled`. `call.end` on a group call is `wrong_kind`. Requests about a call the person is not in, or about a person who has only been invited, are `not_found` (the same answer as for a call that does not exist), not `not_in_call`.
 
 **Server to client (new or extended).**
 | type | fields | to whom |
@@ -185,6 +185,16 @@ The same object is returned by `GET /v1/calls/{call_id}` for a person in a group
 **Time rules (the sweeper tells the people).** An invitation that nobody answers for 30 s is `missed` for that person; a person whose media has been lost for 30 s is `dropped`; a host alone for 30 s before anybody joined ends the call `missed`, alone for 60 s afterwards `completed`; 8 hours ends any call `completed`. A phone is told only if its call really changed.
 
 **Fixtures.** `testdata/protocol/direct_call.log.json` is the recorded 1:1 log (made on the G0 release); `testdata/protocol/group/*.json` are the group messages. The Go tests compare the server's real messages to them field by field; the Dart and TypeScript apps will read the same files (G4, G5).
+
+### Host and join link (G6)
+| type (client to server) | fields | who | answer |
+|---|---|---|---|
+| `call.remove` | `id`, `call_id`, `user_id` | host | the person gets `call.removed {call_id}`, their media is closed, and they cannot come back by link; only the host's `call.invite` lets them in again |
+| `call.end_all` | `id`, `call_id` | host | everybody gets `call.state` ended, reason `host_ended` |
+| `call.link` | `id`, `call_id`, `action` (`get`, `on`, `off`, `reset`) | host | `call.link {reply_to, call_id, enabled, link, url}`; `link` is `CALLID.TOKEN` and `url` is `PUBLIC_WEB_URL/join#...`, left out when that setting is empty. `reset` (6 a minute) stops the old link |
+| `call.join` | `id`, `call_id`, `link_token` | any signed-in person with a `group` app (10 a minute) | `call.state`, then `call.participants`, then `call.accepted` with the media block |
+
+Anyone but the host gets `not_host`. A wrong, old or switched-off link, and a link to an ended call, all get `link_invalid`. A removed person gets `removed`; a full call `call_full`. The token is a key to the call: it is never logged, and in the URL it is after `#`, which a browser does not send to any server. Not built: the preview endpoint, and App Links on Android (a link is pasted into the app).
 
 ### Media of a group call (G2)
 **Ticket.** A joined person gets `call.accepted` with `kind: "group"` and `media: {sfu_url, token, room, publish_as, seat, slots: 10}` (no `watch`): the host right after `call.start`, an invitee after `call.accept`, and **both** people of a 1:1 call at the moment an invite turns it into a group call. `call.media` gives a new one to a joined person; to anyone else it answers with `call.state`. In a group call `media.state` from a phone is only acknowledged with `call.state`: the media server's own observation is what `participants[].media` shows (`connecting`, `connected`, `lost`).

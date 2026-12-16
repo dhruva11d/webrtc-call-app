@@ -77,10 +77,11 @@ func (t tell) personal(ctx context.Context, g calls.GroupCall, people []calls.To
 		if p.UserID == except {
 			continue
 		}
-		t.N.SendGroup(p.UserID, callState{V: version, Type: "call.state", CallID: g.ID, State: calls.StateEnded, EndReason: p.Reason, Kind: "group"})
-		if t.Push != nil && (p.Reason == calls.ReasonMissed || p.Reason == calls.ReasonCancelled) {
-			t.Push.Ring(p.UserID, push.Message{CallID: g.ID, Cancelled: true})
+		// The push first: whoever has the socket message can rely on the push having been handed over.
+		if p.Reason == calls.ReasonMissed || p.Reason == calls.ReasonCancelled {
+			t.stopRinging(ctx, g.ID, p.UserID)
 		}
+		t.N.SendGroup(p.UserID, callState{V: version, Type: "call.state", CallID: g.ID, State: calls.StateEnded, EndReason: p.Reason, Kind: "group"})
 	}
 	if g.State == calls.StateEnded && t.Rooms != nil && g.MediaRoom != "" {
 		t.Rooms.CloseRoom(g.MediaRoom)
@@ -174,6 +175,22 @@ func (s *Server) applyGroupPresence(ctx context.Context, ev presenceEvent) {
 }
 
 // ---- requests ----
+
+// groupPeerState is peer.state in a group call: everyone learns it from the next snapshot.
+func (s *Server) groupPeerState(ctx context.Context, c *client, id auth.Identity, m inbound) {
+	if !s.groupAllowed(c, m.ID) {
+		return
+	}
+	changed, err := s.Calls.SetGroupPeerState(ctx, m.CallID, id.UserID, m.Muted, m.CameraOff)
+	if err != nil {
+		log.Printf("events: peer state failed: %v", err)
+		c.sendJSON(fail(m.ID, "internal", ""))
+		return
+	}
+	if changed {
+		s.tell().snapshot(ctx, m.CallID)
+	}
+}
 
 // groupAllowed answers the sender when group calls are off or their app did not say hello with "group".
 func (s *Server) groupAllowed(c *client, replyTo string) bool {

@@ -49,6 +49,12 @@ Item 9 (messages and `hello` capabilities) is done: `internal/events/group.go` (
 
 **G3 status (2026-12-16):** built with reduced tests, on the owner's word: speaker detector (`internal/speaker`), allocator (`internal/alloc`), layer need and the room tick (`internal/simulcast/group_tick.go`), `call.speaking` and `media.layers` (`internal/events/group_live.go`). Not built: silence suppression, the forwarding-delay rule of `07` section 5, tuning with real voices. Not checked: a real line with loss or little room.
 
+**G4 status (2026-12-16):** built in the web project: the layout engine (the ten vectors are `testdata/layout_vectors.json`), group controller, media engine, screens (ring, three tiles and "+N", all people, pin, add person, leave), start from the home page, and the upgrade of a 1:1 call. Checked with `npm run e2e:group` (five Chrome users on a local server) and `npm run e2e` (1:1). Not built: join page (with G6), own-picture drag, join and leave sounds, accessibility pass. Not checked: other browsers, a phone browser, a real network. Not deployed.
+
+**G5 status (2026-12-16):** built in the Android project: the same layout rule and vectors, group state and media, screens (ring, three tiles and "+N", all people, pin, add person, leave), start from the home page, the upgrade of a 1:1 call, and ringing, lock screen and call service for group calls. A group ring uses the same push as a 1:1 call. Checked with `flutter analyze` and `flutter test` (fake server and fake media). Not built: statistics panel on the group screen, join link (G6). Not checked: a real phone, so no video or sound has been seen or heard in a group call on Android.
+
+**G6 status (2026-12-16):** built with reduced tests: remove, end for all, host handover (from G1), the join link (make, new, off) and join by link, on the server, web and Android; a removed person cannot use the link again. The five-browser test covers join by link, remove and end for all. Not built: `POST /v1/calls/{id}/preview`, App Link, a block list the user can see or edit. Not checked: a real phone.
+
 *Size is **focused working days with AI help, plus or minus 40%**. It is the least certain number in this plan. About
 69 to 87 days in total with end-to-end encryption and the TCP path (75 to 95 if TURN over TLS on 443 is also built); at part-time pace that is roughly 14 to 18 calendar weeks. Before ADR 22 and 23 it was 52 to 66. G0 exists to shrink the
 uncertainty of G2 early.

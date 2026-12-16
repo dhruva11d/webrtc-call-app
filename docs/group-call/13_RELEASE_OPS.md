@@ -3,6 +3,23 @@
 Extends `RUNBOOK.md` and `deploy/cloud/` (the repeatable deploy, `ADR 14`). This file says how group calls get to
 real phones **safely**, how we see problems, and how we go back. Nothing here is run until you say so.
 
+## 0. Release notes: group calls, app 1.1.0 (built 2026-12-16, not deployed)
+**New:** video calls with up to 10 people on web and Android: start one, add a person to a 1:1 call, three large tiles and "+N", all people, pin, the speaker is marked; the host can remove a person, end the call for everyone and share a join link.
+**Not in it:** group calls are **not end-to-end encrypted** (1:1 calls are as before); no TCP or TURN path, so some networks will not connect; no statistics panel in a group call on Android; no App Link (a link is pasted into the app).
+**Not tested:** no group call has run on a real phone, over a real network, on the server, or in a browser other than Chrome on one PC. There is no load test, so the limit of 30 people on the server at once is a guess.
+
+### Deploy, in this order (you run each step)
+1. Back up the database (migrations `0003` and `0004` run when the program starts). The copy holds user data: keep it out of every repository.
+   `ssh -i C:\keys\oracle.key ubuntu@<ip> "sudo -u postgres pg_dump -Fc calllab > calllab-before-groups.dump"`
+   `scp -i C:\keys\oracle.key ubuntu@<ip>:calllab-before-groups.dump $HOME\`
+2. Server, group calls still off (in `D:\webrtc-call-app`):
+   `.\deploy\cloud\deploy.ps1 -Server ubuntu@<ip> -Domain dhruva-calls.duckdns.org -Key C:\keys\oracle.key -Arch <amd64|arm64>`
+   Use the same `-Arch` as your last deploy (`uname -m` on the server: `x86_64` is `amd64`, `aarch64` is `arm64`). The allowed web addresses are kept; `-WebOrigin` is only for changing them. Then make one 1:1 call with the **old** app and web page: it must behave as before.
+3. Web, both places you use: in `D:\web-application`, `vercel deploy --prod` (Vercel) and `.\deploy.ps1 -Server ubuntu@<ip> -Domain dhruva-calls.duckdns.org -Key C:\keys\oracle.key` (the server's own page).
+4. Android, in `android-call-app`: `.\build-apk.ps1 -Server https://dhruva-calls.duckdns.org`; install `dist\call-cloud.apk` over the old app on every phone (do not uninstall).
+5. Turn group calls on: run step 2 again with `-GroupCalls on`. To turn them off: `-GroupCalls off` (the setting is kept across later deploys).
+6. Check with 2 phones and the browser: start a group call, everyone sees and hears everyone, one mutes, one leaves, remove one, join by link, end for all.
+
 ## 1. Environments
 | Environment | What runs | Use |
 |---|---|---|

@@ -85,3 +85,35 @@ func (s *Store) JoinedByRoom(ctx context.Context, room string) (callID string, u
 	}
 	return callID, userIDs, nil
 }
+
+// SetGroupPeerState records what a joined person switched off, so that everyone's snapshot shows it. changed is false
+// when it was already so, or the person is not in such a call.
+func (s *Store) SetGroupPeerState(ctx context.Context, callID, userID string, muted, cameraOff bool) (changed bool, err error) {
+	callID, userID = strings.ToLower(callID), strings.ToLower(userID)
+	if !uuidPattern.MatchString(callID) || !uuidPattern.MatchString(userID) {
+		return false, nil
+	}
+	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		var state string
+		err := tx.QueryRow(ctx, "SELECT state FROM calls WHERE id = $1 AND kind = 'group' FOR UPDATE", callID).Scan(&state)
+		if errors.Is(err, pgx.ErrNoRows) || err == nil && state == StateEnded {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		tag, err := tx.Exec(ctx, `
+			UPDATE call_participants SET muted = $3, camera_off = $4
+			WHERE call_id = $1 AND user_id = $2 AND status = 'joined' AND left_at IS NULL AND (muted <> $3 OR camera_off <> $4)`,
+			callID, userID, muted, cameraOff)
+		if err != nil {
+			return err
+		}
+		if changed = tag.RowsAffected() == 1; !changed {
+			return nil
+		}
+		_, err = tx.Exec(ctx, "UPDATE calls SET participants_version = participants_version + 1 WHERE id = $1", callID)
+		return err
+	})
+	return changed, err
+}

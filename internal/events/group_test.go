@@ -175,6 +175,11 @@ func TestTheHostCancelsAGroupRingNobodyAnswered(t *testing.T) {
 	if cancelled != 2 {
 		t.Fatalf("both phones are told to stop ringing: %+v", pushed.rung)
 	}
+	for _, m := range pushed.rung {
+		if m.CallerName == "" {
+			t.Fatalf("a phone ignores a push without a caller's name: %+v", m)
+		}
+	}
 
 	// once somebody answered there is nothing to cancel
 	callID = c.startGroup(2)

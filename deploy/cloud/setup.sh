@@ -2,7 +2,7 @@
 # Runs on the Ubuntu VM; deploy.ps1 uploads this folder and starts it. Safe to run again: secrets and
 # the database are kept, the program is replaced and restarted.
 set -euo pipefail
-domain="${1:?usage: setup.sh DOMAIN [WEB_ORIGINS]}"
+domain="${1:?usage: setup.sh DOMAIN [WEB_ORIGINS] [GROUP_CALLS on|off]}"
 here="$(dirname "$(readlink -f "$0")")"
 export DEBIAN_FRONTEND=noninteractive
 
@@ -57,7 +57,13 @@ web_origins="${2:-}"
 if [ -z "$web_origins" ] && [ -f /etc/call-app.net ]; then
   web_origins="$(sed -n 's/^WEB_ORIGINS=//p' /etc/call-app.net)"
 fi
-printf 'DOMAIN=%s\nPUBLIC_IP=%s\nWEB_ORIGINS=%s\n' "$domain" "$public_ip" "$web_origins" >/etc/call-app.net
+# Group calls stay as they were unless told otherwise, and start off. Join links point at the first web page.
+old() { [ -f /etc/call-app.net ] && sed -n "s/^$1=//p" /etc/call-app.net || true; }
+group_calls="${3:-$(old GROUP_CALLS)}"
+max_people="$(old ADMISSION_MAX_PEOPLE)"
+public_web_url="${web_origins%%,*}"
+printf 'DOMAIN=%s\nPUBLIC_IP=%s\nWEB_ORIGINS=%s\nGROUP_CALLS=%s\nADMISSION_MAX_PEOPLE=%s\nGROUP_MIN_APP_VERSION=1.1.0\nPUBLIC_WEB_URL=%s\n' \
+  "$domain" "$public_ip" "$web_origins" "${group_calls:-off}" "${max_people:-30}" "${public_web_url:-https://$domain}" >/etc/call-app.net
 
 install -d -m 755 /opt/call-app
 install -d -m 750 -o callapp -g callapp /opt/call-app/db

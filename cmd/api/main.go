@@ -59,6 +59,7 @@ func main() {
 	webOrigins := flag.String("web-origins", os.Getenv("WEB_ORIGINS"), "comma-separated web pages, besides this server's own address, that may open the events socket, for example https://calls.vercel.app")
 	groupCalls := flag.Bool("group-calls", os.Getenv("GROUP_CALLS") == "on", "turn group calls on (env GROUP_CALLS=on); off, the server answers like before and hello.ok lists no group capability")
 	groupMin := flag.String("group-min-app-version", os.Getenv("GROUP_MIN_APP_VERSION"), "oldest registered app version that may be invited into a group call, for example 1.4.0+12; empty means no check")
+	publicWeb := flag.String("public-web-url", os.Getenv("PUBLIC_WEB_URL"), "address of the web app, used to write join links, for example https://calls.vercel.app")
 	maxPeople := flag.Int("max-people", envInt("ADMISSION_MAX_PEOPLE"), "most people who may be in calls at once, ringing ones included; 0 means no cap (env ADMISSION_MAX_PEOPLE)")
 	flag.Parse()
 
@@ -95,6 +96,7 @@ func main() {
 	store.MaxPeople = *maxPeople
 	callEvents := events.NewServer(service, store, hub)
 	callEvents.GroupCalls, callEvents.GroupMinAppVersion = *groupCalls, *groupMin
+	callEvents.LinkKey, callEvents.PublicWebURL = calls.NewLinkKey([]byte(key)), *publicWeb
 	if *groupCalls {
 		log.Printf("api: group calls are on (people cap %d, oldest app %q)", *maxPeople, *groupMin)
 	}

@@ -64,6 +64,10 @@ type Server struct {
 	GroupCalls bool
 	// GroupMinAppVersion is the oldest registered app version that may be invited into a group call; "" means no check.
 	GroupMinAppVersion string
+	// LinkKey signs join links (calls.NewLinkKey); without it there are none. PublicWebURL is the web app's address,
+	// used to write a link a person can tap.
+	LinkKey      []byte
+	PublicWebURL string
 
 	presence chan presenceEvent
 	live     chan liveEvent
@@ -81,6 +85,8 @@ type Server struct {
 	limit           *httpapi.Limiter
 	inviteLimit     *httpapi.Limiter
 	groupStartLimit *httpapi.Limiter
+	joinLimit       *httpapi.Limiter
+	linkResetLimit  *httpapi.Limiter
 }
 
 func NewServer(a Authenticator, store *calls.Store, hub *Hub) *Server {
@@ -91,6 +97,7 @@ func NewServer(a Authenticator, store *calls.Store, hub *Hub) *Server {
 		upgrader:    websocket.Upgrader{ReadBufferSize: 1024, WriteBufferSize: 1024},
 		limit:       httpapi.NewLimiter(60, 10*time.Second),
 		inviteLimit: httpapi.NewLimiter(10, time.Minute), groupStartLimit: httpapi.NewLimiter(5, time.Minute),
+		joinLimit: httpapi.NewLimiter(10, time.Minute), linkResetLimit: httpapi.NewLimiter(6, time.Minute),
 		presence: make(chan presenceEvent, 1024),
 		live:     make(chan liveEvent, 1024),
 	}
@@ -284,6 +291,14 @@ func (s *Server) dispatch(c *client, id auth.Identity, data []byte) bool {
 		s.inviteGroup(ctx, c, id, m)
 	case "call.leave":
 		s.leave(ctx, c, id, m)
+	case "call.remove":
+		s.removeFromGroup(ctx, c, id, m)
+	case "call.end_all":
+		s.endGroupForAll(ctx, c, id, m)
+	case "call.link":
+		s.groupLink(ctx, c, id, m)
+	case "call.join":
+		s.joinByLink(ctx, c, id, m)
 	case "call.accept":
 		if s.isGroup(ctx, id.UserID, m.CallID) {
 			s.answerGroup(ctx, c, id, m, s.Calls.AcceptGroup)
@@ -459,6 +474,10 @@ func (s *Server) renewMedia(ctx context.Context, c *client, id auth.Identity, m 
 }
 
 func (s *Server) peerState(ctx context.Context, c *client, id auth.Identity, m inbound) {
+	if s.isGroup(ctx, id.UserID, m.CallID) {
+		s.groupPeerState(ctx, c, id, m)
+		return
+	}
 	v, err := s.Calls.Get(ctx, m.CallID, id.UserID)
 	if err != nil {
 		s.reject(c, m.ID, err)
@@ -522,6 +541,12 @@ func (s *Server) reject(c *client, replyTo string, err error) {
 		c.sendJSON(fail(replyTo, "server_busy", ""))
 	case errors.Is(err, calls.ErrWrongKind):
 		c.sendJSON(fail(replyTo, "wrong_kind", ""))
+	case errors.Is(err, calls.ErrNotHost):
+		c.sendJSON(fail(replyTo, "not_host", ""))
+	case errors.Is(err, calls.ErrRemoved):
+		c.sendJSON(fail(replyTo, "removed", ""))
+	case errors.Is(err, calls.ErrLinkInvalid):
+		c.sendJSON(fail(replyTo, "link_invalid", ""))
 	default:
 		log.Printf("events: request failed: %v", err)
 		c.sendJSON(fail(replyTo, "internal", ""))

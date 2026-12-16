@@ -1,0 +1,15 @@
+{
+  "comment": "07 section 4, T-LAY. Times in ms; now is 100000. spoke: how long ago each person spoke (absent = never). Join order is the order of others.",
+  "cases": [
+    { "name": "L1", "others": ["A", "B"], "visible": ["A", "B"] },
+    { "name": "L2", "others": ["A", "B", "C"], "pinned": "C", "visible": ["C", "A", "B"] },
+    { "name": "L3", "others": ["A", "B", "C", "D", "E"], "visible": ["A", "B", "C"], "overflow": ["D", "E"] },
+    { "name": "L4", "others": ["A", "B", "C", "D", "E"], "dominant": "D", "before": ["A", "B", "C"], "spoke": { "A": 10000, "B": 20000, "C": 5000 }, "visible": ["A", "D", "C"] },
+    { "name": "L5", "others": ["A", "B", "C", "D", "E"], "dominant": "D", "before": ["A", "B", "C"], "spoke": { "A": 1000, "B": 1000, "C": 1000 }, "visible": ["A", "B", "C"], "speakerHidden": "D" },
+    { "name": "L6", "others": ["A", "B", "C", "D", "E"], "pinned": "E", "dominant": "D", "before": ["A", "B", "C"], "spoke": { "A": 10000, "B": 20000, "C": 1000 }, "visible": ["E", "D", "C"] },
+    { "name": "L7", "others": ["B", "C", "D", "E"], "before": ["A", "B", "C"], "visible": ["B", "C", "D"] },
+    { "name": "L8", "others": ["A", "B", "C", "D"], "before": ["A", "B", "C"], "visible": ["A", "B", "C"] },
+    { "name": "L9", "others": ["A", "B", "C", "D", "E"], "dominant": "E", "before": ["A", "D", "C"], "promotedAgo": 1000, "visible": ["A", "D", "C"], "speakerHidden": "E" },
+    { "name": "L10", "others": ["A", "B", "C"], "dominant": "C", "visible": ["A", "B", "C"], "overflow": [] }
+  ]
+}

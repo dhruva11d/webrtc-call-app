@@ -68,7 +68,10 @@ func ListenUDP() (net.PacketConn, error) {
 	return nil, fmt.Errorf("no free viewer UDP port in %d-%d (each viewer uses one): %w", PortMin, PortMax, last)
 }
 
-func NewRig() (*Rig, error) {
+func NewRig() (*Rig, error) { return NewRigAt(bweInitial) }
+
+// NewRigAt is NewRig with the estimate the connection starts from, in bits per second.
+func NewRigAt(initial int) (*Rig, error) {
 	m := &webrtc.MediaEngine{}
 	if err := m.RegisterDefaultCodecs(); err != nil {
 		return nil, err
@@ -78,7 +81,7 @@ func NewRig() (*Rig, error) {
 	}
 	ir := &interceptor.Registry{}
 	controller, err := cc.NewInterceptor(func() (cc.BandwidthEstimator, error) {
-		return gcc.NewSendSideBWE(estimatorOptions(bweInitial)...)
+		return gcc.NewSendSideBWE(estimatorOptions(initial)...)
 	})
 	if err != nil {
 		return nil, err

@@ -42,16 +42,16 @@ while `node quality/validate.js` shows an error (`CLAUDE.md` rule 1).
 ### Algorithms
 | Id | Test | Level | Gate |
 |---|---|---|---|
-| T-SPK-01 | speaker vectors S1 to S7 (`07` section 3) with synthetic levels | unit | G3 |
-| T-SPK-02 | audio level extension read from real RTP through the media server; delay to `call.speaking` under 1 s | media | G3 |
+| T-SPK-01 | speaker vectors S1 to S7 (`07` section 3) with synthetic levels | unit | G3 (**green**: `TestWhoIsSpeaking`, the main vectors only) |
+| T-SPK-02 | audio level extension read from real RTP through the media server; delay to `call.speaking` under 1 s | media | G3 (**green**: `TestTheServerHearsWhoIsSpeakingAndSaysWhatToSend`, 0.8 s) |
 | T-SPK-03 | muted people never named; 10 people, 3 in turn | unit | G3 |
 | T-LAY-01 | layout vectors L1 to L10, in Go-free form: Dart and TypeScript read the same JSON | unit x2 | G4, G5 |
 | T-LAY-02 | property tests: at most 3 visible; no duplicates; visible plus overflow equals everybody; pinned first; no needless moves; recent speaker never replaced; the camera is not an input | property x2 | G4, G5 |
 | T-LAY-03 | a main tile frozen over 3 s on a normal line is reported by the stats reader | unit | G7 |
 | T-LAY-04 | widget test: a tile built before its stream was attached draws the video after `srcObject` is set (the plugin's view reads `renderVideo` only when built; G0-b phone, P69); a screenshot of 3 tiles on a device shows 3 different people | widget, device | G5 |
-| T-ALLOC-01 | the allocator table in `07` section 5 | unit | G3 |
-| T-ALLOC-02 | no flapping: a noisy estimate does not change layers more than once per 10 s | unit | G3 |
-| T-ALLOC-03 | gating: `need` follows the largest layer wanted; drop delay 5 s; direct-call viewers count as needing all | unit | G3 |
+| T-ALLOC-01 | the allocator table in `07` section 5 | unit | G3 (**green**: `TestAllocate`) |
+| T-ALLOC-02 | no flapping: a noisy estimate does not change layers more than once per 10 s | unit | G3 (**green**: `TestANoisyEstimateDoesNotFlap`) |
+| T-ALLOC-03 | gating: `need` follows the largest layer wanted; drop delay 5 s; direct-call viewers count as needing all | unit | G3 (**green**: the same test as T-SPK-02) |
 | T-LINK-01 | token round trip; wrong version, wrong call, off, ended all give `link_invalid`; constant-time compare | unit | G6 |
 
 ### Protocol and compatibility

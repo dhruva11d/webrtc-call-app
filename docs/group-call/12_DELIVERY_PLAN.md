@@ -47,6 +47,8 @@ Item 9 (messages and `hello` capabilities) is done: `internal/events/group.go` (
 
 **G2 status (2026-12-16):** items 1 to 8 are built: `internal/simulcast/downlink.go` (10 slots, `simulcast-down`, `simulcast-want`, seats), group tickets and per-person presence (`internal/events/group.go`, `internal/calls/group_media.go`), restart recovery, headless people in the tests, and the lab page `web/group-lab.html` (checked in headless Chrome on this PC: video and voice from 9 of 9 after about 8 s). Exit tests T-MEDIA-01, 02, 05, T-STORE-08 and T-SEC-02 are green, also T-MEDIA-06, the G2 part of 07, and T-E2EE-01; the SFU and events packages pass with `go test -race`. Not done here: nothing was run on a phone, over a real network or on the server; the web and Android apps do not use the downlink yet (G4, G5). After an upgrade from 1:1 an app must open the downlink and close its old viewer connection.
 
+**G3 status (2026-12-16):** built with reduced tests, on the owner's word: speaker detector (`internal/speaker`), allocator (`internal/alloc`), layer need and the room tick (`internal/simulcast/group_tick.go`), `call.speaking` and `media.layers` (`internal/events/group_live.go`). Not built: silence suppression, the forwarding-delay rule of `07` section 5, tuning with real voices. Not checked: a real line with loss or little room.
+
 *Size is **focused working days with AI help, plus or minus 40%**. It is the least certain number in this plan. About
 69 to 87 days in total with end-to-end encryption and the TCP path (75 to 95 if TURN over TLS on 443 is also built); at part-time pace that is roughly 14 to 18 calendar weeks. Before ADR 22 and 23 it was 52 to 66. G0 exists to shrink the
 uncertainty of G2 early.

@@ -14,7 +14,7 @@ const audioLogEvery = 10 * time.Second
 
 // forwardAudio reads one publisher's voice until its connection ends. redPT is the payload type of
 // redundant audio on this connection, or 0.
-func forwardAudio(sim *simRegistry, remote *webrtc.TrackRemote, redPT uint8, who string) {
+func forwardAudio(sim *simRegistry, remote *webrtc.TrackRemote, redPT, levelID uint8, who string) {
 	mime := remote.Codec().MimeType
 	if !strings.EqualFold(mime, webrtc.MimeTypeOpus) && !strings.EqualFold(mime, red.MimeType) {
 		log.Printf("audio track %s ignored: only Opus is supported", mime)
@@ -38,6 +38,11 @@ func forwardAudio(sim *simRegistry, remote *webrtc.TrackRemote, redPT uint8, who
 		if isRED {
 			redundant++
 		}
+		if ext := pkt.GetExtension(levelID); levelID != 0 && len(ext) > 0 {
+			rooms.heard(sim.room, sim.user, ext[0]&0x7f, ext[0]&0x80 != 0, time.Now())
+		}
+		// The publisher's header extensions are numbered for its connection, not a viewer's.
+		pkt.Header.Extension, pkt.Header.Extensions = false, nil
 		sim.dispatchAudio(pkt, isRED)
 		if time.Since(logged) >= audioLogEvery {
 			// Totals since the start: how much of this person's voice was lost on the way up.

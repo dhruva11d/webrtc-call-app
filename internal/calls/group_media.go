@@ -60,3 +60,28 @@ func (s *Store) GroupMediaByRoom(ctx context.Context, room, name string, up bool
 	}
 	return out, nil
 }
+
+// JoinedByRoom is the running group call of a media room and the people in it.
+func (s *Store) JoinedByRoom(ctx context.Context, room string) (callID string, userIDs []string, err error) {
+	rows, err := s.pool.Query(ctx, `
+		SELECT c.id, p.user_id FROM calls c JOIN call_participants p ON p.call_id = c.id
+		WHERE c.media_room = $1 AND c.kind = 'group' AND c.state <> 'ended' AND p.status = 'joined' AND p.left_at IS NULL`, room)
+	if err != nil {
+		return "", nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var user string
+		if err := rows.Scan(&callID, &user); err != nil {
+			return "", nil, err
+		}
+		userIDs = append(userIDs, user)
+	}
+	if err := rows.Err(); err != nil {
+		return "", nil, err
+	}
+	if callID == "" {
+		return "", nil, ErrNotFound
+	}
+	return callID, userIDs, nil
+}

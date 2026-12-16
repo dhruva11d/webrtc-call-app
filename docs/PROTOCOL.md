@@ -198,3 +198,12 @@ The same object is returned by `GET /v1/calls/{call_id}` for a person in a group
 **Who is let in.** The call server tells the media server who sits where (`SetSeats`, versioned, so a change told late does nothing). In a group room: publishing and downlink need a seat; `/simulcast-sub` is refused (403), because that ticket does not name who is asking; a person who leaves or is dropped loses uplink and downlink at once; after the call ends the room stays shut for 10 minutes. A 1:1 room still takes two publishers.
 
 **After a server restart** every running group call gets a new media room and everyone in it is `lost`: the app asks for a new ticket with `call.media` and publishes and opens its downlink again. Whoever has not come back in 30 s is `dropped`. The same 30 s applies to a person who accepts and never sends.
+
+### Speaker and layers (G3)
+The server reads the audio level (RFC 6464, `urn:ietf:params:rtp-hdrext:ssrc-audio-level`) on each voice packet; a publisher must offer that extension, which browsers and `flutter_webrtc` do by default.
+
+`call.speaking {call_id, seq, dominant, active}` goes to every joined person when it changes, at most 5 a second. `dominant` is a user id or `null`, `active` the user ids speaking now. `seq` rises with every message (it is a clock reading): ignore one that is not newer than the last.
+
+`media.layers {call_id, need}` goes to each publisher: the layers to send, any of `q`, `h`, `f`, always the smallest ones first; `[]` means send no video. It is sent when it changes and again every 10 s. It follows what viewers **ask for** (`grid` q, `main` h, `full` f, a layer is dropped 5 s after nobody wants it), not what their lines can carry. An app switches encodings with `setParameters` (`active`), and asks for nothing else.
+
+**What a downlink is sent.** The want list gives the wish; the server fits it into the viewer's estimated line: everybody visible gets the small picture first, then upgrades by pinned, speaker, main, grid. A step down needs four readings in a row and is not undone for 10 s.

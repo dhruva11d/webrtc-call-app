@@ -39,7 +39,7 @@ or `call.end_all`).
 | `call.incoming` | existing fields plus `kind`, `others_count` | invited person |
 | `call.accepted` | existing plus, for a group, `media {sfu_url, token, room, publish_as, seat, slots: 10}` | each joined person, own ticket |
 | `call.participants` | the snapshot in `05` section 6 | every joined person, on every change; and in `hello.ok` as part of `open_call` |
-| `call.speaking` | `call_id`, `v`, `dominant` (user id or null), `active` (user ids) | every joined person, only on change, at most 5 per second |
+| `call.speaking` | `call_id`, `seq`, `dominant` (user id or null), `active` (user ids) | every joined person, only on change, at most 5 per second |
 | `call.removed` | `call_id` | the removed person, then their socket stays open for the home screen |
 | `call.link` | `call_id`, `enabled`, `url` (only for `get`, `reset`, `on`) | the host who asked |
 | `media.layers` | `call_id`, `need`: array of `q`, `h`, `f` | each publisher; the full current need, repeated when it changes |
@@ -51,7 +51,7 @@ or `call.end_all`).
 
 **Ordering.** `call.participants.version` rises with every change. An app applies a snapshot only if its `version` is
 higher than the one it has. If an app is unsure (message gap, reconnect), it sends `hello` again or asks
-`GET /v1/calls/{id}`. `call.speaking.v` is a separate counter with the same rule. There is no replay.
+`GET /v1/calls/{id}`. `call.speaking.seq` is a separate counter with the same rule (it cannot be called `v`: that is the protocol version on every message). There is no replay.
 
 ## 4. HTTP (new or extended)
 
@@ -119,7 +119,7 @@ their uplink and downlink immediately.
 {"v":1,"type":"call.participants","call_id":"c1","kind":"group","version":3,"host_id":"u1","max":10,
  "participants":[{"user_id":"u1","name":"Dhruva","seat":0,"status":"joined","muted":false,"camera_off":false,"media":"connected"},
                  {"user_id":"u2","name":"Sam","seat":null,"status":"invited","muted":false,"camera_off":false,"media":"idle"}]}
-{"v":1,"type":"call.speaking","call_id":"c1","v":12,"dominant":"u2","active":["u2","u4"]}
+{"v":1,"type":"call.speaking","call_id":"c1","seq":12,"dominant":"u2","active":["u2","u4"]}
 {"v":1,"type":"media.layers","call_id":"c1","need":["q","h"]}
 ```
 

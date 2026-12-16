@@ -163,3 +163,22 @@ func TestUpgradingAOneToOneCallSendsBothPeopleTheirSeat(t *testing.T) {
 	}
 	b.quiet()
 }
+
+func TestSpeakersAndLayersReachThePeopleOfTheCall(t *testing.T) {
+	c := newGroupRig(t, 2)
+	sfu, _ := c.withSeats()
+	callID := c.startGroup(2)
+	room, _ := groupTicket(t, sfu, c.hp.expect("call.accepted"), callID, c.host)
+
+	host := nameOf(c.host)
+	c.r.srv.GroupSpeaking(room, host, []string{host, "a-stranger"})
+	m := c.hp.expect("call.speaking")
+	if m["call_id"] != callID || m["dominant"] != c.host.id || len(m["active"].([]any)) != 1 || m["seq"] == nil {
+		t.Fatalf("call.speaking: %v", m)
+	}
+	c.r.srv.GroupLayers(room, host, []string{"q"})
+	m = c.hp.expect("media.layers")
+	if m["call_id"] != callID || len(m["need"].([]any)) != 1 {
+		t.Fatalf("media.layers: %v", m)
+	}
+}

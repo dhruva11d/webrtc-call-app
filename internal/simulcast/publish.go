@@ -2,6 +2,7 @@ package simulcast
 
 import (
 	"call-app/internal/red"
+	"call-app/internal/rtc"
 	"encoding/hex"
 	"encoding/json"
 	"log"
@@ -77,7 +78,14 @@ func PublishHandler(api *webrtc.API, auth *roomauth.Auth) http.HandlerFunc {
 
 		pc.OnTrack(func(remote *webrtc.TrackRemote, receiver *webrtc.RTPReceiver) {
 			if remote.Kind() == webrtc.RTPCodecTypeAudio {
-				forwardAudio(sim, remote, red.NegotiatedType(receiver.GetParameters().Codecs), room+"/"+user)
+				params := receiver.GetParameters()
+				var level uint8
+				for _, h := range params.HeaderExtensions {
+					if h.URI == rtc.AudioLevelURI {
+						level = uint8(h.ID)
+					}
+				}
+				forwardAudio(sim, remote, red.NegotiatedType(params.Codecs), level, room+"/"+user)
 				return
 			}
 			if remote.Kind() != webrtc.RTPCodecTypeVideo {

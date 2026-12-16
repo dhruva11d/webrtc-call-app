@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -56,6 +57,9 @@ func clientAPI(t *testing.T) *webrtc.API {
 		t.Fatal(err)
 	}
 	if err := red.Register(m); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.RegisterHeaderExtension(webrtc.RTPHeaderExtensionCapability{URI: rtc.AudioLevelURI}, webrtc.RTPCodecTypeAudio); err != nil {
 		t.Fatal(err)
 	}
 	ir := &interceptor.Registry{}
@@ -119,7 +123,8 @@ var layerCode = map[string]byte{"q": 1, "h": 2, "f": 3}
 type publisher struct {
 	pc      *webrtc.PeerConnection
 	stop    chan struct{}
-	padding bool // send a packet without payload after every frame
+	padding bool         // send a packet without payload after every frame
+	level   atomic.Int32 // loudness put on the voice, in dBov below full scale; 0 puts none
 	once    sync.Once
 }
 
@@ -145,7 +150,8 @@ func (s *sfu) publish(room, name string, who byte, padding bool) *publisher {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := pc.AddTrack(voice); err != nil {
+	voiceSender, err := pc.AddTrack(voice)
+	if err != nil {
 		t.Fatal(err)
 	}
 	vp8 := webrtc.RTPCodecCapability{MimeType: webrtc.MimeTypeVP8, ClockRate: 90000}
@@ -179,6 +185,12 @@ func (s *sfu) publish(room, name string, who byte, padding bool) *publisher {
 	}
 	connectedWithin(t, pc, 15*time.Second)
 
+	var levelExt uint8
+	for _, e := range voiceSender.GetParameters().HeaderExtensions {
+		if e.URI == rtc.AudioLevelURI {
+			levelExt = uint8(e.ID)
+		}
+	}
 	var mid, ridExt uint8
 	for _, e := range sender.GetParameters().HeaderExtensions {
 		switch e.URI {
@@ -211,7 +223,11 @@ func (s *sfu) publish(room, name string, who byte, padding bool) *publisher {
 			seq["a"]++
 			prev, cur := []byte{who, byte((frame - 1) >> 8), byte(frame - 1)}, []byte{who, byte(frame >> 8), byte(frame)}
 			payload := append([]byte{0x80 | 111, 960 >> 6, (960 & 0x3f) << 2, byte(len(prev)), 111}, prev...)
-			voice.WriteRTP(&rtp.Packet{Header: rtp.Header{Version: 2, SequenceNumber: seq["a"], Timestamp: uint32(frame) * 960}, Payload: append(payload, cur...)})
+			spoken := &rtp.Packet{Header: rtp.Header{Version: 2, SequenceNumber: seq["a"], Timestamp: uint32(frame) * 960}, Payload: append(payload, cur...)}
+			if level := p.level.Load(); level != 0 && levelExt != 0 {
+				spoken.SetExtension(levelExt, []byte{0x80 | byte(level)})
+			}
+			voice.WriteRTP(spoken)
 			if n%2 != 0 {
 				continue
 			}
@@ -689,4 +705,53 @@ func TestAPersonRemovedWhileTheirOfferIsArrivingGetsNoUplink(t *testing.T) {
 	case <-time.After(15 * time.Second):
 		t.Fatal("no answer")
 	}
+}
+
+// T-SPK-02 and T-ALLOC-03 over real connections.
+func TestTheServerHearsWhoIsSpeakingAndSaysWhatToSend(t *testing.T) {
+	s, room := newSFU(t), freshRoom(t)
+	var mu sync.Mutex
+	var dominant, need string
+	OnGroupEvents(func(r, d string, _ []string) {
+		mu.Lock()
+		defer mu.Unlock()
+		if r == room {
+			dominant = d
+		}
+	}, func(r, name string, layers []string) {
+		mu.Lock()
+		defer mu.Unlock()
+		if r == room && name == "ben" {
+			need = strings.Join(layers, "")
+		}
+	})
+	t.Cleanup(func() { OnGroupEvents(nil, nil) })
+	is := func(p *string, want string) func() bool {
+		return func() bool {
+			mu.Lock()
+			defer mu.Unlock()
+			return *p == want
+		}
+	}
+
+	SetSeats(room, 1, map[string]int{"anna": 0, "ben": 1})
+	ben := s.publish(room, "ben", 'b', false)
+	waitFor(t, "everything while nobody watches", 5*time.Second, is(&need, "qhf"))
+	v := s.watch(room, "anna")
+
+	ben.level.Store(30)
+	started := time.Now()
+	waitFor(t, "ben to be the speaker", 3*time.Second, is(&dominant, "ben"))
+	t.Logf("speaker named after %v", time.Since(started).Round(10*time.Millisecond))
+	ben.level.Store(127)
+	waitFor(t, "nobody to be the speaker", 5*time.Second, is(&dominant, ""))
+
+	if code := v.want(wantEntry{Seat: 1, Tier: "grid"}); code != 204 {
+		t.Fatalf("want: %d", code)
+	}
+	waitFor(t, "only the small picture to be asked for", 8*time.Second, is(&need, "q"))
+	v.want(wantEntry{Seat: 1, Tier: "main"})
+	waitFor(t, "the middle one too", 2*time.Second, is(&need, "qh"))
+	v.want()
+	waitFor(t, "nothing once nobody looks", 8*time.Second, is(&need, ""))
 }

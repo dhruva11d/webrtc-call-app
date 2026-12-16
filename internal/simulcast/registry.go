@@ -114,7 +114,9 @@ type roomSet struct {
 	report PresenceFunc
 	// groups holds the rooms of group calls: who sits in which slot, and the downlinks. A room that is not here is a
 	// 1:1 or lab room.
-	groups map[string]*groupRoom
+	groups  map[string]*groupRoom
+	events  groupEvents
+	ticking bool // the goroutine that watches the group rooms is running
 }
 
 var rooms = &roomSet{regs: map[string]*simRegistry{}}

@@ -10,6 +10,9 @@ import (
 	"github.com/pion/webrtc/v4"
 )
 
+// AudioLevelURI is the header extension of RFC 6464.
+const AudioLevelURI = "urn:ietf:params:rtp-hdrext:ssrc-audio-level"
+
 // Options pin the media path for a server behind a firewall. Zero values keep the lab default
 // (random UDP ports, host addresses only).
 type Options struct {
@@ -39,6 +42,11 @@ func NewAPI(opts Options) *webrtc.API {
 		log.Fatal(err)
 	}
 	if err := red.Register(m); err != nil {
+		log.Fatal(err)
+	}
+	// The loudness of each voice packet, which is how the server tells who is speaking in a group call.
+	level := webrtc.RTPHeaderExtensionCapability{URI: AudioLevelURI}
+	if err := m.RegisterHeaderExtension(level, webrtc.RTPCodecTypeAudio); err != nil {
 		log.Fatal(err)
 	}
 	ir := &interceptor.Registry{}

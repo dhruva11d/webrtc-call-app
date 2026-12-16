@@ -59,6 +59,7 @@ func MountMedia(mux *http.ServeMux, s *Server, o MediaOptions, ctx context.Conte
 	if s.Calls != nil {
 		s.Calls.AwaitMedia = true
 	}
+	simulcast.OnGroupEvents(s.GroupSpeaking, s.GroupLayers)
 	simulcast.StartPresence(ctx, simulcast.DefaultSilence, s.Presence)
 	go s.RunPresence(ctx)
 	log.Printf("media: served by this process, tickets point phones to %s, %d publishers per 1:1 room and %d per group room", o.SFUURL, 2, calls.GroupMax)

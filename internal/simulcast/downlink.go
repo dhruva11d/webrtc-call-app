@@ -17,6 +17,7 @@ import (
 	"github.com/pion/rtp"
 	"github.com/pion/webrtc/v4"
 
+	"call-app/internal/alloc"
 	"call-app/internal/bwe"
 	"call-app/internal/codec"
 	"call-app/internal/netem"
@@ -24,6 +25,7 @@ import (
 	"call-app/internal/roomauth"
 	"call-app/internal/rtprewrite"
 	"call-app/internal/sdp"
+	"call-app/internal/speaker"
 )
 
 // A group call is received on one connection, the downlink, with SlotCount audio and SlotCount video lines that are
@@ -35,12 +37,23 @@ const SlotCount = 10
 // wantsPerSecond is how often one downlink may replace its want list.
 const wantsPerSecond = 5
 
-var tierLayer = map[string]string{"full": "f", "main": "h", "grid": "q", "hidden": layerOff}
+// The estimate a downlink starts from: room for nine small pictures and the voices.
+const downlinkStartBps = 2_000_000
+
+var tierLayer = map[string]int{"full": 2, "main": 1, "grid": 0, "hidden": alloc.None}
 
 type groupRoom struct {
 	version int64
 	seats   map[string]int // publisher name to slot
 	downs   map[string]*downlink
+
+	dmu      sync.Mutex // the detector: voice packets and the tick both use it
+	det      speaker.Detector
+	dominant string // guarded by the roomSet, like talking
+	talking  []string
+	untold   bool // the next three belong to the tick alone
+	spokeAt  time.Time
+	needs    map[string]*needState
 }
 
 type downlink struct {
@@ -53,12 +66,16 @@ type downlink struct {
 	audioPT  uint8
 	audioRED bool
 
-	mu     sync.Mutex
-	slots  [SlotCount]*slotOut
-	target [SlotCount]string // wanted layer of each slot
-	asked  []time.Time       // when the last want lists arrived
-	up     bool              // the connection is established
-	closed bool
+	mu       sync.Mutex
+	slots    [SlotCount]*slotOut
+	wants    [SlotCount]int // what the viewer asked for, per slot
+	pinned   [SlotCount]bool
+	steady   [SlotCount]alloc.Steady
+	estimate func() float64    // kbps the viewer's line carries
+	target   [SlotCount]string // the layer each slot is sent
+	asked    []time.Time       // when the last want lists arrived
+	up       bool              // the connection is established
+	closed   bool
 }
 
 // slotOut is one pair of lines. The tracks stay for the life of the downlink; the source behind them changes.
@@ -138,6 +155,10 @@ func (rs *roomSet) setSeats(room string, version int64, seats map[string]int) {
 	downs := make([]*downlink, 0, len(g.downs))
 	for _, d := range g.downs {
 		downs = append(downs, d)
+	}
+	if !rs.ticking {
+		rs.ticking = true
+		go rs.runGroups()
 	}
 	rs.mu.Unlock()
 
@@ -250,6 +271,7 @@ func (d *downlink) retarget() {
 		}
 		d.assign(k, name)
 	}
+	d.allocate(time.Now(), true)
 }
 
 // assign moves slot k to another publisher ("" for nobody). The caller holds d.mu.
@@ -465,7 +487,7 @@ func DownHandler(auth *roomauth.Auth) http.HandlerFunc {
 func (d *downlink) tag() string { return d.id[:8] }
 
 func newDownlink(rs *roomSet, room, name string, offer webrtc.SessionDescription) (*downlink, *webrtc.SessionDescription, error) {
-	rig, err := bwe.NewRig()
+	rig, err := bwe.NewRigAt(downlinkStartBps)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -477,9 +499,15 @@ func newDownlink(rs *roomSet, room, name string, offer webrtc.SessionDescription
 	buf := make([]byte, 16)
 	rand.Read(buf)
 	d := &downlink{id: hex.EncodeToString(buf), room: room, name: name, rooms: rs, pc: pc, mux: rig.Mux, shaper: rig.Shaper}
+	est, err := bwe.TakeEstimator(rig.Estimator)
+	if err != nil {
+		d.close()
+		return nil, nil, err
+	}
+	d.estimate = func() float64 { return float64(est.GetTargetBitrate()) / 1000 }
 	d.audioPT, d.audioRED = red.Offered(offer.SDP)
 	for k := range d.target {
-		d.target[k] = tierLayer["grid"]
+		d.target[k] = layerName(tierLayer["grid"])
 	}
 	answer, err := d.negotiate(offer)
 	if err != nil {
@@ -595,17 +623,20 @@ func (d *downlink) want(list []wantEntry, now time.Time) bool {
 		return false
 	}
 	d.asked = append(d.asked, now)
-	for k := range d.target {
-		d.target[k] = layerOff
+	for k := range d.wants {
+		d.wants[k], d.pinned[k] = alloc.None, false
 	}
 	for _, e := range list {
-		d.target[e.Seat] = tierLayer[e.Tier]
+		d.wants[e.Seat], d.pinned[e.Seat] = tierLayer[e.Tier], e.Pinned
 	}
+	// an empty slot takes the answer at once, so that whoever sits there next is already set
 	for k, slot := range d.slots {
-		if slot != nil && slot.sub != nil {
-			slot.sub.sel.setTarget(d.target[k])
+		if slot != nil && slot.source == "" {
+			d.steady[k].Layer = min(d.wants[k], 0)
+			d.setLayer(k, d.steady[k].Layer)
 		}
 	}
+	d.allocate(now, true)
 	return true
 }
 

@@ -66,6 +66,7 @@ type Server struct {
 	GroupMinAppVersion string
 
 	presence chan presenceEvent
+	live     chan liveEvent
 
 	// HelloWithin is how long a new socket has to say hello. IdleAfter is how long it may stay silent:
 	// phones ping every 15 s, so two missed pings close it.
@@ -91,6 +92,7 @@ func NewServer(a Authenticator, store *calls.Store, hub *Hub) *Server {
 		limit:       httpapi.NewLimiter(60, 10*time.Second),
 		inviteLimit: httpapi.NewLimiter(10, time.Minute), groupStartLimit: httpapi.NewLimiter(5, time.Minute),
 		presence: make(chan presenceEvent, 1024),
+		live:     make(chan liveEvent, 1024),
 	}
 	s.upgrader.CheckOrigin = s.originAllowed
 	return s
@@ -555,6 +557,8 @@ func (s *Server) RunPresence(ctx context.Context) {
 			return
 		case ev := <-s.presence:
 			s.applyPresence(ev)
+		case ev := <-s.live:
+			s.applyLive(ev)
 		}
 	}
 }

@@ -23,6 +23,31 @@ type selector struct {
 
 	isKey    func([]byte) bool
 	fwdBytes uint64
+	// dropEmpty leaves out packets without a payload (padding a browser sends to probe the line).
+	dropEmpty bool
+	// retired is set when a downlink slot moves to another person: an already queued packet of the old one is not written.
+	retired bool
+	// held keeps video back while the viewer's connection is still being set up: what is written then is thrown away.
+	held bool
+}
+
+// release lets video through, starting on a keyframe.
+func (s *selector) release() {
+	s.mu.Lock()
+	s.held = false
+	s.mu.Unlock()
+	s.reset()
+}
+
+// layerOff is the target of a slot the viewer is not showing: it matches no layer, and the slot sends no video.
+const layerOff = "off"
+
+// retire stops this selector for good and returns where its numbering got to, for the one that takes over the track.
+func (s *selector) retire() rtprewrite.Rewriter {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.retired = true
+	return s.rw
 }
 
 func (s *selector) keyframe(payload []byte) bool {
@@ -51,6 +76,10 @@ func (s *selector) setTarget(rid string) {
 		s.target = rid
 		s.waitingFrom = time.Now()
 		s.lastAsk = time.Time{}
+		if rid == layerOff {
+			// showing it again must start on a keyframe
+			s.current = ""
+		}
 	}
 }
 
@@ -84,6 +113,9 @@ func (s *selector) pass(rid string, pkt *rtp.Packet, standIn string) (needKeyfra
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	now := time.Now()
+	if s.retired || s.held || s.target == layerOff {
+		return false
+	}
 
 	want := s.target
 	if standIn != "" {
@@ -105,6 +137,9 @@ func (s *selector) pass(rid string, pkt *rtp.Packet, standIn string) (needKeyfra
 		}
 	}
 	if rid != s.current {
+		return false
+	}
+	if s.dropEmpty && len(pkt.Payload) == 0 && s.rw.Skip(pkt.SequenceNumber) {
 		return false
 	}
 	out := pkt.Clone()

@@ -102,6 +102,7 @@ func requestToken(r *http.Request) string {
 func (a *Auth) Check(w http.ResponseWriter, r *http.Request, role, room, user string) bool {
 	token := requestToken(r)
 	if err := a.Verify(token, role, room, user); err != nil {
+		// validate:allow M26 denyReason returns a short reason such as "expired"; the token itself is never in it
 		log.Printf("auth denied: %s", a.denyReason(token, role, room, user))
 		http.Error(w, err.Error(), http.StatusUnauthorized)
 		return false

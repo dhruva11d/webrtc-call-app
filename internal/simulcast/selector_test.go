@@ -111,3 +111,47 @@ func TestResetWaitsForANewKeyframe(t *testing.T) {
 		t.Fatalf("a keyframe must resume forwarding, got %d packets", len(h.out))
 	}
 }
+
+func TestAHiddenSlotSendsNothingEvenFromAPublisherWithoutLayers(t *testing.T) {
+	written := 0
+	s := &selector{target: "q", write: func(*rtp.Packet) error { written++; return nil }}
+	s.setTarget(layerOff)
+	// a publisher without simulcast has the empty layer id, which is also what "no layer yet" looks like
+	s.forward("", &rtp.Packet{Payload: []byte{0x10, 0x00}}, "")
+	if written != 0 {
+		t.Fatalf("%d packets reached a hidden slot", written)
+	}
+}
+
+func TestARetiredSelectorWritesNothingMore(t *testing.T) {
+	written := 0
+	s := &selector{target: "q", write: func(*rtp.Packet) error { written++; return nil }}
+	key := &rtp.Packet{Payload: []byte{0x10, 0x00}}
+	s.forward("q", key, "")
+	s.retire()
+	s.forward("q", key, "") // queued before the slot moved to another person
+	if written != 1 {
+		t.Fatalf("want only the packet from before, got %d", written)
+	}
+}
+
+func TestASlotHoldsItsVideoUntilTheViewerIsConnectedThenStartsOnAKeyframe(t *testing.T) {
+	written, asked := 0, 0
+	s := &selector{target: "q", held: true, isKey: func(b []byte) bool { return b[0] == 1 },
+		write: func(*rtp.Packet) error { written++; return nil }, askKeyframe: func(string) { asked++ }}
+	key, delta := &rtp.Packet{Payload: []byte{1}}, &rtp.Packet{Payload: []byte{0}}
+	s.forward("q", key, "")
+	if written != 0 || asked != 0 {
+		t.Fatalf("held: %d written, %d asked", written, asked)
+	}
+	s.release()
+	s.forward("q", delta, "")
+	if written != 0 || asked != 1 {
+		t.Fatalf("released, waiting: %d written, %d asked", written, asked)
+	}
+	s.forward("q", key, "")
+	s.forward("q", delta, "")
+	if written != 2 {
+		t.Fatalf("after the keyframe: %d written", written)
+	}
+}

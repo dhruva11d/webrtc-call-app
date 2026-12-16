@@ -5,6 +5,7 @@ import (
 	"errors"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -21,6 +22,9 @@ const (
 	// Not "busy": that kind is how a whole call ends, with the host as actor (P79).
 	EventInviteeBusy = "invitee_busy"
 )
+
+// ErrWrongKind is a request for the other kind of call (protocol: wrong_kind), such as leaving a 1:1 call.
+var ErrWrongKind = errors.New("wrong kind of call for this request")
 
 // ErrCallFull is a call with no free place: every open row, ringing ones included, holds one.
 var ErrCallFull = errors.New("the call is full")
@@ -76,6 +80,9 @@ func (s *Store) StartGroup(ctx context.Context, requestID, hostID string, invite
 
 	var out GroupCall
 	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		if err := s.lockAdmission(ctx, tx); err != nil {
+			return err
+		}
 		if requestID != "" {
 			if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", hostID+":"+requestID); err != nil {
 				return err
@@ -123,8 +130,8 @@ func (s *Store) StartGroup(ctx context.Context, requestID, hostID string, invite
 		for _, id := range everyone {
 			if id == hostID {
 				_, err := tx.Exec(ctx, `
-					INSERT INTO call_participants (call_id, user_id, role, status, seat, joined_at)
-					VALUES ($1, $2, 'host', 'joined', 0, now())`, callID, id)
+					INSERT INTO call_participants (call_id, user_id, role, status, seat, joined_at, media_state, lost_at)
+					VALUES ($1, $2, 'host', 'joined', 0, now(), CASE WHEN $3 THEN 'connecting' ELSE 'idle' END, CASE WHEN $3 THEN now() END)`, callID, id, s.AwaitMedia)
 				if isOpenCallConflict(err) {
 					return ErrCallerBusy
 				}
@@ -156,8 +163,16 @@ func (s *Store) StartGroup(ctx context.Context, requestID, hostID string, invite
 				return err
 			}
 		}
+		if rung > 0 {
+			if err := s.checkAdmission(ctx, tx); err != nil {
+				return err
+			}
+			if err := settleAlone(ctx, tx, callID); err != nil {
+				return err
+			}
+		}
 		if rung == 0 {
-			if err := endCall(ctx, tx, callID, ReasonBusy, hostID); err != nil {
+			if err := endGroup(ctx, tx, callID, ReasonBusy, hostID); err != nil {
 				return err
 			}
 		}
@@ -192,11 +207,13 @@ func loadGroup(ctx context.Context, tx pgx.Tx, callID, userID string) (GroupCall
 		SELECT user_id FROM call_participants WHERE call_id = $1 AND status = 'invited' AND left_at IS NULL ORDER BY user_id`, callID); err != nil {
 		return GroupCall{}, err
 	}
-	err = tx.QueryRow(ctx, `
-		SELECT status, CASE WHEN left_at IS NULL THEN coalesce(seat, -1) ELSE -1 END
-		FROM call_participants WHERE call_id = $1 AND user_id = $2`, callID, userID).Scan(&g.MyStatus, &g.MySeat)
-	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
-		return GroupCall{}, err
+	if userID != "" {
+		err = tx.QueryRow(ctx, `
+			SELECT status, CASE WHEN left_at IS NULL THEN coalesce(seat, -1) ELSE -1 END
+			FROM call_participants WHERE call_id = $1 AND user_id = $2`, callID, userID).Scan(&g.MyStatus, &g.MySeat)
+		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			return GroupCall{}, err
+		}
 	}
 	g.Busy, err = userIDs(ctx, tx, `SELECT actor_id FROM call_events WHERE call_id = $1 AND kind = $2 ORDER BY actor_id`, callID, EventInviteeBusy)
 	return g, err
@@ -272,23 +289,23 @@ func (s *Store) AcceptGroup(ctx context.Context, callID, userID string) (GroupCa
 		if me.late {
 			return closeInvite(ctx, tx, callID, userID, "missed")
 		}
-		var seatNo int
-		err := tx.QueryRow(ctx, `
-			SELECT n FROM generate_series(0, (SELECT max_participants FROM calls WHERE id = $1) - 1) n
-			WHERE NOT EXISTS (SELECT 1 FROM call_participants WHERE call_id = $1 AND seat = n AND left_at IS NULL)
-			ORDER BY n LIMIT 1`, callID).Scan(&seatNo)
+		seatNo, err := lowestFreeSeat(ctx, tx, callID)
 		if err != nil {
 			return err
 		}
 		if _, err := tx.Exec(ctx, `
-			UPDATE call_participants SET status = 'joined', seat = $3, joined_at = now(), invite_deadline = NULL
-			WHERE call_id = $1 AND user_id = $2`, callID, userID, seatNo); err != nil {
+			UPDATE call_participants SET status = 'joined', seat = $3, joined_at = now(), invite_deadline = NULL,
+			       media_state = CASE WHEN $4 THEN 'connecting' ELSE media_state END, lost_at = CASE WHEN $4 THEN now() END
+			WHERE call_id = $1 AND user_id = $2`, callID, userID, seatNo, s.AwaitMedia); err != nil {
 			return err
 		}
 		if _, err := tx.Exec(ctx, `
 			UPDATE calls SET participants_version = participants_version + 1, answered_at = coalesce(answered_at, now()),
 			                 state = 'active', state_deadline = NULL
 			WHERE id = $1`, callID); err != nil {
+			return err
+		}
+		if err := settleAlone(ctx, tx, callID); err != nil {
 			return err
 		}
 		return addEvent(ctx, tx, callID, "accepted", userID)
@@ -340,6 +357,10 @@ func (s *Store) Invite(ctx context.Context, callID, inviterID, inviteeID string)
 	var out GroupCall
 	var outcome InviteOutcome
 	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		// Same order everywhere: the admission lock first, then the call.
+		if err := s.lockAdmission(ctx, tx); err != nil {
+			return err
+		}
 		var kind, state string
 		var before int64
 		err := tx.QueryRow(ctx, "SELECT kind, state, participants_version FROM calls WHERE id = $1 FOR UPDATE", callID).Scan(&kind, &state, &before)
@@ -403,7 +424,7 @@ func (s *Store) Invite(ctx context.Context, callID, inviterID, inviteeID string)
 		if err != nil {
 			return err
 		}
-		rung, err := addInvitee(ctx, sp, s.Timers.Ring.Microseconds(), callID, kind, inviterID, inviteeID, known)
+		rung, err := addInvitee(ctx, sp, s.AwaitMedia, s.Timers.Ring.Microseconds(), callID, kind, inviterID, inviteeID, known)
 		if err != nil || !rung {
 			sp.Rollback(ctx)
 			if err != nil {
@@ -414,6 +435,9 @@ func (s *Store) Invite(ctx context.Context, callID, inviterID, inviteeID string)
 				return err
 			}
 		} else {
+			if err := s.checkAdmission(ctx, tx); err != nil {
+				return err
+			}
 			if err := sp.Commit(ctx); err != nil {
 				return err
 			}
@@ -433,14 +457,15 @@ func (s *Store) Invite(ctx context.Context, callID, inviterID, inviteeID string)
 }
 
 // addInvitee does the writes of an invite and reports whether the person was rung (false: they are busy elsewhere).
-func addInvitee(ctx context.Context, tx pgx.Tx, ringMicros int64, callID, kind, inviterID, inviteeID string, hadRow bool) (bool, error) {
+func addInvitee(ctx context.Context, tx pgx.Tx, awaitMedia bool, ringMicros int64, callID, kind, inviterID, inviteeID string, hadRow bool) (bool, error) {
 	if kind == "direct" {
 		if _, err := tx.Exec(ctx, "UPDATE calls SET kind = 'group', max_participants = $2 WHERE id = $1", callID, GroupMax); err != nil {
 			return false, err
 		}
 		if _, err := tx.Exec(ctx, `
-			UPDATE call_participants SET status = 'joined', seat = CASE role WHEN 'caller' THEN 0 ELSE 1 END, joined_at = coalesce(joined_at, now())
-			WHERE call_id = $1`, callID); err != nil {
+			UPDATE call_participants SET status = 'joined', seat = CASE role WHEN 'caller' THEN 0 ELSE 1 END, joined_at = coalesce(joined_at, now()),
+			       lost_at = CASE WHEN $2 AND media_state <> 'connected' THEN now() END
+			WHERE call_id = $1`, callID, awaitMedia); err != nil {
 			return false, err
 		}
 	}
@@ -481,4 +506,409 @@ func addInvitee(ctx context.Context, tx pgx.Tx, ringMicros int64, callID, kind, 
 		}
 	}
 	return true, addEvent(ctx, tx, callID, "invited", inviterID)
+}
+
+// Leave takes a joined person out of a group call. Host handover and the end of an empty call happen in the same
+// transaction.
+func (s *Store) Leave(ctx context.Context, callID, userID string) (GroupCall, error) {
+	return s.closeJoined(ctx, callID, userID, "left", false)
+}
+
+// DropIfLost drops a joined person whose media has been lost for longer than the reconnect time. The sweeper calls it,
+// and it looks again under the call lock: a person who came back in the meantime is not dropped.
+func (s *Store) DropIfLost(ctx context.Context, callID, userID string) (GroupCall, error) {
+	return s.closeJoined(ctx, callID, userID, "dropped", true)
+}
+
+func (s *Store) closeJoined(ctx context.Context, callID, userID, status string, onlyIfLost bool) (GroupCall, error) {
+	callID, userID = strings.ToLower(callID), strings.ToLower(userID)
+	if !uuidPattern.MatchString(callID) || !uuidPattern.MatchString(userID) {
+		return GroupCall{}, ErrNotFound
+	}
+	var out GroupCall
+	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		var kind, state, host string
+		var before int64
+		err := tx.QueryRow(ctx, "SELECT kind, state, host_id, participants_version FROM calls WHERE id = $1 FOR UPDATE", callID).Scan(&kind, &state, &host, &before)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ErrNotFound
+		}
+		if err != nil {
+			return err
+		}
+		var me string
+		var open, lost bool
+		err = tx.QueryRow(ctx, `
+			SELECT status, left_at IS NULL, coalesce(lost_at <= now() - $3 * interval '1 microsecond', false)
+			FROM call_participants WHERE call_id = $1 AND user_id = $2`, callID, userID, s.Timers.Reconnect.Microseconds()).Scan(&me, &open, &lost)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ErrNotFound
+		}
+		if err != nil {
+			return err
+		}
+		if kind == "direct" {
+			return ErrWrongKind
+		}
+		if state != StateEnded && me == "joined" && open && (lost || !onlyIfLost) {
+			if err := leaveGroup(ctx, tx, callID, userID, host, state, status); err != nil {
+				return err
+			}
+		}
+		if out, err = loadGroup(ctx, tx, callID, userID); err != nil {
+			return err
+		}
+		out.Changed = out.Version != before
+		return nil
+	})
+	if err != nil {
+		return GroupCall{}, err
+	}
+	return out, nil
+}
+
+// leaveGroup closes one joined person's row and settles the call: a new host if they were host, or the end of the call
+// if nobody is joined any more. The version rises once, before the call can end (an ended call cannot change).
+func leaveGroup(ctx context.Context, tx pgx.Tx, callID, userID, host, state, status string) error {
+	if _, err := tx.Exec(ctx, "UPDATE call_participants SET status = $3, left_at = now() WHERE call_id = $1 AND user_id = $2", callID, userID, status); err != nil {
+		return err
+	}
+	if err := addEvent(ctx, tx, callID, status, userID); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(ctx, "UPDATE calls SET participants_version = participants_version + 1 WHERE id = $1", callID); err != nil {
+		return err
+	}
+	var next string
+	err := tx.QueryRow(ctx, `
+		SELECT user_id FROM call_participants
+		WHERE call_id = $1 AND status = 'joined' AND left_at IS NULL
+		ORDER BY joined_at, seat LIMIT 1`, callID).Scan(&next)
+	if errors.Is(err, pgx.ErrNoRows) {
+		reason := ReasonCompleted
+		switch {
+		case state == StateRinging:
+			reason = ReasonCancelled
+		case status == "dropped":
+			reason = ReasonDropped
+		}
+		return endGroup(ctx, tx, callID, reason, "")
+	}
+	if err != nil {
+		return err
+	}
+	if host == userID {
+		if _, err := tx.Exec(ctx, "UPDATE calls SET host_id = $2 WHERE id = $1", callID, next); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, "UPDATE call_participants SET role = 'host' WHERE call_id = $1 AND user_id = $2", callID, next); err != nil {
+			return err
+		}
+		if err := addEvent(ctx, tx, callID, "host_changed", next); err != nil {
+			return err
+		}
+	}
+	return settleAlone(ctx, tx, callID)
+}
+
+// endGroup ends a group call. The database closes every open row when the call ends, but only this helper gives them an
+// honest status first: a ring still out is cancelled, a person inside has left. Every way a group call ends uses it.
+func endGroup(ctx context.Context, tx pgx.Tx, callID, reason, actor string) error {
+	// validate:allow M27 every caller raises participants_version first: an ended call row cannot be changed afterwards
+	if _, err := tx.Exec(ctx, `
+		UPDATE call_participants SET status = CASE status WHEN 'invited' THEN 'cancelled' ELSE 'left' END
+		WHERE call_id = $1 AND left_at IS NULL AND status IN ('invited', 'joined')`, callID); err != nil {
+		return err
+	}
+	return endCall(ctx, tx, callID, reason, actor)
+}
+
+// lowestFreeSeat is the one place a seat number is chosen (I3, I10). The caller holds the call's lock, so two people
+// cannot be given the same number; the unique index seat_in_call is the second line of defence.
+func lowestFreeSeat(ctx context.Context, tx pgx.Tx, callID string) (int, error) {
+	var seat int
+	err := tx.QueryRow(ctx, `
+		SELECT n FROM generate_series(0, (SELECT max_participants FROM calls WHERE id = $1) - 1) n
+		WHERE NOT EXISTS (SELECT 1 FROM call_participants WHERE call_id = $1 AND seat = n AND left_at IS NULL)
+		ORDER BY n LIMIT 1`, callID).Scan(&seat)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return 0, ErrCallFull
+	}
+	return seat, err
+}
+
+// admissionLockKey serialises every transaction that adds people, so the count below is exact.
+const admissionLockKey = 7351
+
+func (s *Store) lockAdmission(ctx context.Context, tx pgx.Tx) error {
+	if s.MaxPeople <= 0 {
+		return nil
+	}
+	_, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock($1)", admissionLockKey)
+	return err
+}
+
+// checkAdmission runs after the rows are added, under the admission lock: people_now + people_added is simply the number
+// of open rows, so it is exact, and returning the error rolls the whole request back (ADR 21).
+func (s *Store) checkAdmission(ctx context.Context, tx pgx.Tx) error {
+	if s.MaxPeople <= 0 {
+		return nil
+	}
+	var n int
+	if err := tx.QueryRow(ctx, "SELECT count(*) FROM call_participants WHERE left_at IS NULL").Scan(&n); err != nil {
+		return err
+	}
+	if n > s.MaxPeople {
+		return ErrServerBusy
+	}
+	return nil
+}
+
+const (
+	// AloneFirst is how long the host may be alone before anyone has joined, AloneAfter how long anyone may be alone
+	// once somebody has (docs/group-call/07 section 8). CallMax is the longest a call may run.
+	AloneFirst = 30 * time.Second
+	AloneAfter = 60 * time.Second
+	CallMax    = 8 * time.Hour
+)
+
+// settleAlone starts the alone timer when exactly one person is joined and stops it otherwise. Every transaction that
+// changes who is joined calls it before it can end the call.
+func settleAlone(ctx context.Context, tx pgx.Tx, callID string) error {
+	_, err := tx.Exec(ctx, `
+		UPDATE calls SET alone_since = CASE WHEN (SELECT count(*) FROM call_participants
+		                                           WHERE call_id = $1 AND status = 'joined' AND left_at IS NULL) = 1
+		                                    THEN coalesce(alone_since, now()) END
+		WHERE id = $1`, callID)
+	return err
+}
+
+// lockRunningGroup locks a group call that has not ended. ok is false for anything else.
+func lockRunningGroup(ctx context.Context, tx pgx.Tx, callID string) (state string, ok bool, err error) {
+	if !uuidPattern.MatchString(callID) {
+		return "", false, nil
+	}
+	err = tx.QueryRow(ctx, "SELECT state FROM calls WHERE id = $1 AND kind = 'group' AND state <> 'ended' FOR UPDATE", callID).Scan(&state)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", false, nil
+	}
+	return state, err == nil, err
+}
+
+// MissInvite closes one invitation whose own deadline has passed and says whether it did. It looks again under the call lock.
+func (s *Store) MissInvite(ctx context.Context, callID, userID string) (bool, error) {
+	if !uuidPattern.MatchString(userID) {
+		return false, nil
+	}
+	done := false
+	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		if _, ok, err := lockRunningGroup(ctx, tx, callID); err != nil || !ok {
+			return err
+		}
+		var due bool
+		err := tx.QueryRow(ctx, `
+			SELECT true FROM call_participants
+			WHERE call_id = $1 AND user_id = $2 AND status = 'invited' AND left_at IS NULL AND invite_deadline <= now()`, callID, userID).Scan(&due)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		done = true
+		return closeInvite(ctx, tx, callID, userID, "missed")
+	})
+	return done && err == nil, err
+}
+
+// EndIfAlone ends a call whose alone timer has run out and that has no invitation still out.
+func (s *Store) EndIfAlone(ctx context.Context, callID string) error {
+	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		state, ok, err := lockRunningGroup(ctx, tx, callID)
+		if err != nil || !ok {
+			return err
+		}
+		limit, reason := AloneAfter, ReasonCompleted
+		if state == StateRinging {
+			limit, reason = AloneFirst, ReasonMissed
+		}
+		var due bool
+		err = tx.QueryRow(ctx, `
+			SELECT alone_since <= now() - $2 * interval '1 microsecond'
+			       AND NOT EXISTS (SELECT 1 FROM call_participants WHERE call_id = $1 AND status = 'invited' AND left_at IS NULL)
+			FROM calls WHERE id = $1 AND alone_since IS NOT NULL`, callID, limit.Microseconds()).Scan(&due)
+		if errors.Is(err, pgx.ErrNoRows) || (err == nil && !due) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		return endRunning(ctx, tx, callID, reason)
+	})
+}
+
+// EndIfTooOld ends a call that has run longer than CallMax.
+func (s *Store) EndIfTooOld(ctx context.Context, callID string) error {
+	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		if _, ok, err := lockRunningGroup(ctx, tx, callID); err != nil || !ok {
+			return err
+		}
+		var due bool
+		if err := tx.QueryRow(ctx, "SELECT created_at <= now() - $2 * interval '1 microsecond' FROM calls WHERE id = $1", callID, CallMax.Microseconds()).Scan(&due); err != nil || !due {
+			return err
+		}
+		return endRunning(ctx, tx, callID, ReasonCompleted)
+	})
+}
+
+// endRunning ends a locked group call as one change: the version rises first, because an ended call cannot change.
+func endRunning(ctx context.Context, tx pgx.Tx, callID, reason string) error {
+	if _, err := tx.Exec(ctx, "UPDATE calls SET participants_version = participants_version + 1 WHERE id = $1", callID); err != nil {
+		return err
+	}
+	return endGroup(ctx, tx, callID, reason, "")
+}
+
+// GroupChange is a call a sweep changed, as it is afterwards, and the people to tell personally that they are out of it:
+// a ring that ran out, a person dropped for lost media, and everybody when the call ended. The people still inside get
+// the snapshot instead.
+type GroupChange struct {
+	GroupCall
+	Told []Told
+}
+
+// Told is a person to tell personally, and why they are out: "missed", "dropped", or the end reason of the whole call.
+type Told struct{ UserID, Reason string }
+
+// ExpireGroups applies every time rule to group calls and returns the calls it changed, so the people in them can be
+// told. Each change is its own transaction that re-checks its rule under the call lock, so several sweepers can run at
+// once and a late request that already settled something is not undone.
+func (s *Store) ExpireGroups(ctx context.Context) ([]GroupChange, error) {
+	was, err := s.runningVersions(ctx)
+	if err != nil {
+		return nil, err
+	}
+	touched := map[string]bool{}
+	gone := map[string][]Told{}
+	run := func(sql string, reason string, each func(call, user string) (bool, error), args ...any) error {
+		rows, err := s.pool.Query(ctx, sql, args...)
+		if err != nil {
+			return err
+		}
+		type pair struct{ call, user string }
+		var due []pair
+		for rows.Next() {
+			var p pair
+			if err := rows.Scan(&p.call, &p.user); err != nil {
+				rows.Close()
+				return err
+			}
+			due = append(due, p)
+		}
+		rows.Close()
+		if err := rows.Err(); err != nil {
+			return err
+		}
+		for _, p := range due {
+			out, err := each(p.call, p.user)
+			if err != nil {
+				return err
+			}
+			touched[p.call] = true
+			if out && p.user != "" {
+				gone[p.call] = append(gone[p.call], Told{p.user, reason})
+			}
+		}
+		return nil
+	}
+	steps := []struct {
+		sql, reason string
+		each        func(call, user string) (bool, error)
+		args        []any
+	}{
+		{`SELECT p.call_id, p.user_id FROM call_participants p JOIN calls c ON c.id = p.call_id
+		  WHERE c.kind = 'group' AND c.state <> 'ended' AND p.status = 'invited' AND p.left_at IS NULL AND p.invite_deadline <= now()`, "missed",
+			func(call, user string) (bool, error) { return s.MissInvite(ctx, call, user) }, nil},
+		{`SELECT p.call_id, p.user_id FROM call_participants p JOIN calls c ON c.id = p.call_id
+		  WHERE c.kind = 'group' AND c.state <> 'ended' AND p.status = 'joined' AND p.left_at IS NULL AND p.lost_at <= now() - $1 * interval '1 microsecond'`, "dropped",
+			func(call, user string) (bool, error) {
+				g, err := s.DropIfLost(ctx, call, user)
+				return g.Changed, err
+			}, []any{s.Timers.Reconnect.Microseconds()}},
+		{`SELECT id, '' FROM calls WHERE kind = 'group' AND state <> 'ended' AND alone_since IS NOT NULL
+		    AND alone_since <= now() - $1 * interval '1 microsecond'`, "",
+			func(call, _ string) (bool, error) { return false, s.EndIfAlone(ctx, call) }, []any{AloneFirst.Microseconds()}},
+		{`SELECT id, '' FROM calls WHERE kind = 'group' AND state <> 'ended' AND created_at <= now() - $1 * interval '1 microsecond'`, "",
+			func(call, _ string) (bool, error) { return false, s.EndIfTooOld(ctx, call) }, []any{CallMax.Microseconds()}},
+	}
+	for _, st := range steps {
+		if err := run(st.sql, st.reason, st.each, st.args...); err != nil {
+			return nil, err
+		}
+	}
+	changed, err := s.changedGroups(ctx, touched, was)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]GroupChange, 0, len(changed))
+	for _, g := range changed {
+		told := gone[g.ID]
+		if g.State == StateEnded {
+			audience, err := s.EndAudience(ctx, g.ID)
+			if err != nil {
+				return nil, err
+			}
+			// told once, with the reason of the whole call
+			told = slices.DeleteFunc(told, func(t Told) bool {
+				return slices.ContainsFunc(audience, func(a Told) bool { return a.UserID == t.UserID })
+			})
+			told = append(told, audience...)
+		}
+		slices.SortFunc(told, func(a, b Told) int { return strings.Compare(a.UserID, b.UserID) })
+		out = append(out, GroupChange{GroupCall: g, Told: told})
+	}
+	return out, nil
+}
+
+// changedGroups loads the calls a sweep examined, in id order, and keeps those whose version moved since `was`: a call is
+// reported once however many changes it had, and a request that settled the rule first leaves nothing to report.
+func (s *Store) changedGroups(ctx context.Context, touched map[string]bool, was map[string]int64) ([]GroupCall, error) {
+	ids := make([]string, 0, len(touched))
+	for id := range touched {
+		ids = append(ids, id)
+	}
+	slices.Sort(ids)
+	var out []GroupCall
+	for _, id := range ids {
+		var g GroupCall
+		err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) (err error) {
+			g, err = loadGroup(ctx, tx, id, "")
+			return err
+		})
+		if err != nil {
+			return nil, err
+		}
+		if g.Version != was[id] {
+			out = append(out, g)
+		}
+	}
+	return out, nil
+}
+
+func (s *Store) runningVersions(ctx context.Context) (map[string]int64, error) {
+	rows, err := s.pool.Query(ctx, "SELECT id, participants_version FROM calls WHERE kind = 'group' AND state <> 'ended'")
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string]int64{}
+	for rows.Next() {
+		var id string
+		var v int64
+		if err := rows.Scan(&id, &v); err != nil {
+			return nil, err
+		}
+		out[id] = v
+	}
+	return out, rows.Err()
 }

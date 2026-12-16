@@ -31,6 +31,12 @@ func SubscribeHandler(auth *roomauth.Auth) http.HandlerFunc {
 		if !auth.Check(w, r, roomauth.RoleSubscribe, room, "") {
 			return
 		}
+		// A group room is watched through /simulcast-down only: this endpoint cannot tell who is asking, so a person who
+		// has left the call could keep watching with their old ticket.
+		if rooms.isGroup(room) {
+			http.Error(w, "this room is a group call: use /simulcast-down", http.StatusForbidden)
+			return
+		}
 		sim := rooms.get(room, from)
 		layer := r.URL.Query().Get("layer")
 		if layer == "" {

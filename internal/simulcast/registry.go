@@ -112,6 +112,9 @@ type roomSet struct {
 	max  int // most publisher names in one room; 0 means no limit (the lab rooms)
 
 	report PresenceFunc
+	// groups holds the rooms of group calls: who sits in which slot, and the downlinks. A room that is not here is a
+	// 1:1 or lab room.
+	groups map[string]*groupRoom
 }
 
 var rooms = &roomSet{regs: map[string]*simRegistry{}}
@@ -131,6 +134,7 @@ func (rs *roomSet) get(room, user string) *simRegistry {
 
 // SetRoomCapacity limits how many different publisher names one room may have. Calls use 2: the
 // control plane never issues a third ticket, and this is the second line of defence if it ever did.
+// A group room is bounded by its seats instead.
 func SetRoomCapacity(n int) {
 	rooms.mu.Lock()
 	rooms.max = n
@@ -141,12 +145,19 @@ func SetRoomCapacity(n int) {
 func (rs *roomSet) claim(room, user string) (*simRegistry, bool) {
 	rs.mu.Lock()
 	defer rs.mu.Unlock()
+	// Checked under the same lock that takes a seat away, so a person who is being removed cannot claim afterwards.
+	group := rs.groups[room]
+	if group != nil {
+		if _, seated := group.seats[user]; !seated {
+			return nil, false
+		}
+	}
 	key := room + "/" + user
 	r := rs.regs[key]
 	if r != nil && r.claimed {
 		return r, true
 	}
-	if rs.max > 0 {
+	if group == nil && rs.max > 0 {
 		names := 0
 		for _, other := range rs.regs {
 			if other.room == room && other.claimed {
@@ -177,7 +188,7 @@ func (rs *roomSet) findSub(id string) *simSub {
 		r.mu.RLock()
 		s := r.subs[id]
 		r.mu.RUnlock()
-		if s != nil {
+		if s != nil && !s.slot {
 			return s
 		}
 	}
@@ -401,7 +412,8 @@ func (r *simRegistry) dispatch(rid string, pkt *rtp.Packet) {
 	var sending [len(layersBySize)]bool
 	r.mu.RLock()
 	layer := r.layers[rid]
-	if layer != nil {
+	// Padding does not make a layer live: a browser pads a layer it has stopped sending.
+	if layer != nil && len(pkt.Payload) > 0 {
 		layer.lastPacket.Store(now)
 		if layer.countFrame(pkt.Marker, time.Unix(0, now)) {
 			r.judge(layer, time.Unix(0, now))

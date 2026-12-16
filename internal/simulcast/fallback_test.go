@@ -156,3 +156,13 @@ func TestFramesAreCountedPerWindow(t *testing.T) {
 		t.Fatalf("fps = %.1f, want about 30", got)
 	}
 }
+
+// T-MEDIA-07: a browser pads a layer it has stopped sending; padding must not make that layer count as live.
+func TestPaddingAloneDoesNotMakeALayerLive(t *testing.T) {
+	r, sub, got := oneViewer("f", "h", "f")
+	r.dispatch("f", mk(1, 100, nil))
+	r.dispatch("h", mk(1, 100, keyPayload))
+	if len(*got) != 1 || sub.sel.currentLayer() != "h" {
+		t.Fatalf("f sends only padding, so h stands in: %d packets, current %q", len(*got), sub.sel.currentLayer())
+	}
+}

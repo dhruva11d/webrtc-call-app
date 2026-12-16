@@ -155,3 +155,46 @@ When a ring ends without an answer (the caller cancelled, or nobody answered in 
 | `caller_name` | the caller's display name |
 
 The phone removes the ringing notification and shows "missed call". A call the callee declined sends nothing.
+
+## 10. Group calls (draft: foundation built in G1, media in G2; no web or Android screens yet)
+Everything above still holds and no existing message changes meaning (T-COMP-01 replays a recorded 1:1 log against the new server). Design: `group-call/06_PROTOCOL.md`; this section is what the server really does today. A group call is a call with 3 to 10 people; the host is the person who started it.
+
+**Switch and capabilities.** The server flag `GROUP_CALLS=on` (or `-group-calls`) turns group calls on. `hello` may carry `caps`, a list of strings; `"group"` means the app can be in a group call. `hello.ok` gains `server_caps`: `["group"]` when the flag is on, `[]` otherwise (an app that does not see `group` hides its group screens). With the flag off every group request gets `error unavailable`. An app that did not say `group` is **never sent a group message** (`call.participants`, a group `call.incoming`, a group `call.state`) and its own group requests get `bad_request`.
+
+**Client to server (new).**
+| type | fields | meaning |
+|---|---|---|
+| `call.start` | `id`, `to_user_ids` (2 to 9 connected people) | start a group call. One id, or both `to_user_id` and `to_user_ids`, is `bad_request`; over 9 is `too_many_invitees`. 5 a minute per person |
+| `call.invite` | `id`, `call_id`, `user_id` | a joined person adds one connection; on a 1:1 call that is `active` it becomes a group call. 10 a minute per person. A repeat, or a person already in, changes nothing |
+| `call.leave` | `id`, `call_id` | a joined person leaves a group call; on a 1:1 call it is `wrong_kind` |
+
+`call.accept`, `call.decline` and `call.received` work on group calls too. `call.cancel` on a group call is allowed only for the host while the call is still `ringing` (nobody has answered); it is a leave and ends the call `cancelled`. `call.end` on a group call is `wrong_kind`. Requests about a call the person is not in, or about a person who has only been invited, are `not_found` (the same answer as for a call that does not exist), not `not_in_call`.
+
+**Server to client (new or extended).**
+| type | fields | to whom |
+|---|---|---|
+| `call.state` | as before plus `kind: "group"` and, in the reply to `call.start` or `call.invite`, `busy` (invitees who are in another call and were not rung) | the asker as the reply; a person who is out of the call (ring ran out `missed`, media lost for 30 s `dropped`, ring cancelled `cancelled`, or the call ended) gets `state: "ended"` with their reason |
+| `call.incoming` | as before plus `kind: "group"` and `others_count` | each invited person, and again on a retried start (the push only once) |
+| `call.participants` | `call_id`, `kind`, `state`, `version`, `host_id`, `max`, `participants[]` of `{user_id, name, seat, status, muted, camera_off, joined_at, media}` | every **joined** person after every change. Apply it only if `version` is higher than the one you have. Invited people are not in it until they are joined; people who left, declined or were missed are not in it |
+| `hello.ok.open_call` | for a person in a group call, the same object as `call.participants` | |
+
+The same object is returned by `GET /v1/calls/{call_id}` for a person in a group call (a stranger gets 404).
+
+**Errors (new).** `call_full` (the call has 10 open places, ringing ones included), `server_busy` (`ADMISSION_MAX_PEOPLE` would be passed; refused before anyone is rung), `wrong_kind`, `unavailable` (flag off), `too_many_invitees`, `update_required` with `users` (the ids whose app cannot be in a group call: online without `group`, or registered below `GROUP_MIN_APP_VERSION`; for an invite into a 1:1 call this includes the other person of that call, and the call stays a 1:1 call). `not_connected` is checked before `update_required` and before busy, so a stranger learns nothing: only people the asker is connected to are checked for their app.
+
+**Time rules (the sweeper tells the people).** An invitation that nobody answers for 30 s is `missed` for that person; a person whose media has been lost for 30 s is `dropped`; a host alone for 30 s before anybody joined ends the call `missed`, alone for 60 s afterwards `completed`; 8 hours ends any call `completed`. A phone is told only if its call really changed.
+
+**Fixtures.** `testdata/protocol/direct_call.log.json` is the recorded 1:1 log (made on the G0 release); `testdata/protocol/group/*.json` are the group messages. The Go tests compare the server's real messages to them field by field; the Dart and TypeScript apps will read the same files (G4, G5).
+
+### Media of a group call (G2)
+**Ticket.** A joined person gets `call.accepted` with `kind: "group"` and `media: {sfu_url, token, room, publish_as, seat, slots: 10}` (no `watch`): the host right after `call.start`, an invitee after `call.accept`, and **both** people of a 1:1 call at the moment an invite turns it into a group call. `call.media` gives a new one to a joined person; to anyone else it answers with `call.state`. In a group call `media.state` from a phone is only acknowledged with `call.state`: the media server's own observation is what `participants[].media` shows (`connecting`, `connected`, `lost`).
+
+**Uplink.** Unchanged: `POST /simulcast?room&user` with three VP8 layers `q`, `h`, `f`.
+
+**Downlink.** `POST /simulcast-down?room&user=<publish_as>` with the publish part of the ticket. The offer has exactly 10 audio and then 10 video lines, all `recvonly` (anything else is 400). Slot *k* is audio line `mid` *k* and video line `mid` 10+*k*, stream `seatK`, and always carries the person in seat *k*; your own slot stays empty. One offer and one answer for the whole call: joining and leaving never renegotiate. The response header `X-Sub-Id` names the downlink. A newer downlink of the same person closes the older one. Video starts on a keyframe, after the connection is up.
+
+**Want.** `POST /simulcast-want` with `{"sub": "<X-Sub-Id>", "want": [{"seat": 0, "tier": "full|main|grid|hidden", "pinned": false}]}`, same ticket; 204. The list replaces the previous one; a seat that is not listed is not shown (its voice is still sent). Before the first list every seat is `grid`. `grid` is layer `q`, `main` is `h`, `full` is `f`; a layer that is not being sent is replaced by the nearest smaller one that is. At most 5 lists a second (429). `pinned` is accepted and not yet used (G3).
+
+**Who is let in.** The call server tells the media server who sits where (`SetSeats`, versioned, so a change told late does nothing). In a group room: publishing and downlink need a seat; `/simulcast-sub` is refused (403), because that ticket does not name who is asking; a person who leaves or is dropped loses uplink and downlink at once; after the call ends the room stays shut for 10 minutes. A 1:1 room still takes two publishers.
+
+**After a server restart** every running group call gets a new media room and everyone in it is `lost`: the app asks for a new ticket with `call.media` and publishes and opens its downlink again. Whoever has not come back in 30 s is `dropped`. The same 30 s applies to a person who accepts and never sends.

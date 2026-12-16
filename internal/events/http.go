@@ -15,6 +15,18 @@ import (
 func Routes(mux *http.ServeMux, s *Server, require func(func(http.ResponseWriter, *http.Request, auth.Identity)) http.HandlerFunc) {
 	mux.Handle("GET /v1/events", s)
 	mux.HandleFunc("GET /v1/calls/{call_id}", require(func(w http.ResponseWriter, r *http.Request, id auth.Identity) {
+		if s.GroupCalls {
+			if k, err := s.Calls.KindFor(r.Context(), r.PathValue("call_id"), id.UserID); err == nil && k == "group" {
+				snap, err := s.Calls.Snapshot(r.Context(), r.PathValue("call_id"), id.UserID)
+				if err != nil {
+					log.Printf("events: get group call failed: %v", err)
+					httpapi.Fail(w, http.StatusInternalServerError, "internal", "something went wrong")
+					return
+				}
+				httpapi.Write(w, http.StatusOK, snapshotMsg(snap, "call.participants"))
+				return
+			}
+		}
 		v, err := s.Calls.Get(r.Context(), r.PathValue("call_id"), id.UserID)
 		switch {
 		case errors.Is(err, calls.ErrNotFound):

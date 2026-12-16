@@ -30,6 +30,8 @@ type client struct {
 	conn   *websocket.Conn
 	out    chan []byte
 	done   chan struct{}
+	// caps are what the app said in hello ("group"). Set before the client is added to the hub, never changed after.
+	caps map[string]bool
 
 	once sync.Once
 	code int
@@ -125,4 +127,27 @@ func (h *Hub) Send(userID string, msg any) {
 	if c != nil {
 		c.send(b)
 	}
+}
+
+// SendGroup is Send for a group message: an app that did not say it has the "group" capability is never sent one.
+func (h *Hub) SendGroup(userID string, msg any) {
+	h.mu.Lock()
+	c := h.clients[userID]
+	h.mu.Unlock()
+	if c == nil || !c.caps["group"] {
+		return
+	}
+	if b, err := json.Marshal(msg); err == nil {
+		c.send(b)
+	}
+}
+
+// Caps are the capabilities of a person's open socket; online is false when they have none.
+func (h *Hub) Caps(userID string) (caps map[string]bool, online bool) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if c := h.clients[userID]; c != nil {
+		return c.caps, true
+	}
+	return nil, false
 }

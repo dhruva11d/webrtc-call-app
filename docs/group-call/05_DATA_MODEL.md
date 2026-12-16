@@ -122,7 +122,9 @@ dies between commit and send, the next `hello` snapshot repairs it (ADR 20).
 
 **Events written by the store (kind, actor):** `group_started` (host); `invited` (the inviter; one per invite that rang); `group_upgraded` (the inviter; once, when a running 1:1 call becomes a group call); `accepted`, `declined`, `missed` (the person); `invitee_busy` (the invitee who was not rung; it must not be `busy`, which is how a whole call ends, with the host as actor).
 **Insert order:** every action that inserts several `call_participants` rows does it in user-id order, host included, because the 1:1 `Start` takes its two people in id order too; a different order deadlocks (`TestAGroupStartAndACrossingOneToOneCallNeverDeadlock`).
-**The 1:1 sweeper and restart recovery skip group calls** (`WHERE kind = 'direct'`) until the group rules of section 5 exist (G1 item 8, G2).
+**Every way a group call ends goes through `endGroup`** (`internal/calls/group.go`): it gives each open row an honest status first (a ring still out is `cancelled`, a person inside is `left`), then ends the call, and the database closes the rows. Ending with `endCall` alone leaves a closed row that still says `joined` (found by the random test, P88).
+**End of a group call (store):** the last joined person leaves: `completed`; the host leaves a call nobody has joined yet: `cancelled` (every ring stops); the last joined person is dropped: `dropped`; every invitee busy at the start: `busy`. A leave by the host hands the host to the joined person with the smallest `joined_at`, then the smallest seat, in the same transaction, and the version rises once.
+**The 1:1 sweeper skips group calls** (`WHERE kind = 'direct'`); they have their own rules (`ExpireGroups`). **Restart recovery (G2):** every running group call gets a new `media_room`, its joined people are `lost` with `lost_at = now()`, and the version rises once. **Media state (G2):** with a media server, `lost_at` starts when a person joins and is cleared when the server hears them, so a person who never sends is dropped like a lost one.
 
 **DECIDED (G1 item 4):** `call_participants` has `PRIMARY KEY (call_id, user_id)`: one row per person per call. A person who declined, missed or left and is invited (or joins) again gets their **row reopened**: `status = 'invited'`, `left_at` NULL, seat, `joined_at`, `lost_at` cleared, media state reset, new `invite_deadline` and `invited_by`. `call_events` keeps the history. Migration `0004_reopen_rules.sql` runs the capacity check and the ended-call rule on a reopen, as on an insert (`TestReopeningARowObeysTheSameRulesAsInserting`). Never use a bare `ON CONFLICT DO NOTHING` on `call_participants`: it also swallows the key clash and reports a person as busy; name the busy-rule index as the conflict target.
 **Acceptance AC-13-2 as written cannot happen for invited people:** a ringing invitee already holds a place, so an accept never meets a full call (`TestNineInviteesAcceptingAtOnceAllGetADifferentSeat`). "The call is full" is only for link joins and invites, where the cap is checked.
@@ -174,7 +176,7 @@ phones, as today). Names come from `users.display_name`.
 - A "previous program" test inserts a 1:1 call the old way (no host, no status) and checks the defaults work (T-DATA-02).
 - A race test: 20 goroutines try to join a call with 1 free seat; exactly one succeeds (T-DATA-03).
 
-## 9. Additions for end-to-end encryption (migration `0004_e2ee.sql`, ADR 22)
+## 9. Additions for end-to-end encryption (migration `0005_e2ee.sql`, ADR 22; `0004` is the reopen rules from G1)
 A separate migration so the group work (`0003`) does not wait for it. Additive only, like `0003`.
 ```sql
 ALTER TABLE calls ADD COLUMN e2ee boolean NOT NULL DEFAULT false;
@@ -195,4 +197,4 @@ CREATE INDEX device_keys_user ON device_keys (user_id);
   changed" to people who had pinned the old one (`16` section 4.5).
 - `call_events` records only that a key was relayed (call, from device, to device, epoch), never its content.
 - Deleting a device or an account deletes its public keys (the cascades above).
-- Tests: T-E2EE-03 (the server's stored data and logs hold no key), T-DATA-01 repeated with `0004` applied.
+- Tests: T-E2EE-03 (the server's stored data and logs hold no key), T-DATA-01 repeated with `0005` applied.

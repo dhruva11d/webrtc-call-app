@@ -36,16 +36,34 @@ func New(secret, sfuURL string) (*Issuer, error) {
 	return &Issuer{auth: a, sfuURL: strings.TrimRight(sfuURL, "/"), TTL: 5 * time.Minute}, nil
 }
 
-// name is the user id without dashes: 32 characters, which the SFU accepts.
-func name(userID string) string { return strings.ReplaceAll(strings.ToLower(userID), "-", "") }
+// Name is what a person publishes as: the user id without dashes, 32 characters, which the SFU accepts.
+func Name(userID string) string { return strings.ReplaceAll(strings.ToLower(userID), "-", "") }
+
+// GroupInfo is the media block of a group call: no list of names, the slots of the downlink say who is where.
+type GroupInfo struct {
+	SFUURL    string `json:"sfu_url"`
+	Token     string `json:"token"`
+	Room      string `json:"room"`
+	PublishAs string `json:"publish_as"`
+	Seat      int    `json:"seat"`
+	Slots     int    `json:"slots"`
+}
+
+// Slots is the number of audio and of video lines of a group downlink.
+const Slots = 10
+
+func (i *Issuer) ForGroup(room, userID string, seat int) GroupInfo {
+	me := Name(userID)
+	return GroupInfo{SFUURL: i.sfuURL, Token: i.auth.CallToken(room, me, i.TTL), Room: room, PublishAs: me, Seat: seat, Slots: Slots}
+}
 
 func (i *Issuer) For(room, userID, peerID string) Info {
-	me := name(userID)
+	me := Name(userID)
 	return Info{
 		SFUURL:    i.sfuURL,
 		Token:     i.auth.CallToken(room, me, i.TTL),
 		Room:      room,
 		PublishAs: me,
-		Watch:     []string{name(peerID)},
+		Watch:     []string{Name(peerID)},
 	}
 }

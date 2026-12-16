@@ -30,14 +30,14 @@ while `node quality/validate.js` shows an error (`CLAUDE.md` rule 1).
 | T-STORE-01 | start group, accept, decline, miss, cancel: the participant state table in `07` section 1, every row | store | G1 (**start, accept, decline and late-answer rows green** in `group_start_test.go` and `group_answer_test.go`; miss by the sweeper and cancel come with item 8) |
 | T-STORE-02 | invite on a direct call turns it into a group without touching the first two people | store | G1 (**green** in `group_invite_test.go`; the media half is G2) |
 | T-STORE-03 | busy: a person in a call cannot be invited, joined or rung (all paths) | store | G1 (**start and invite paths green**: busy invitee reported and not rung, invite of a busy person, re-invite of a person busy elsewhere, two calls inviting one person, all busy ends as busy, busy host refused, two hosts racing for one person ring it once, a crossing 1:1 call never deadlocks) |
-| T-STORE-04 | host leave and drop: handover to the oldest joined; random sequence of 1,000 joins, leaves, drops keeps I1 to I10 | property | G1 |
+| T-STORE-04 | host leave and drop: handover to the oldest joined; random sequence of 1,000 joins, leaves, drops keeps I1 to I10 | property | G1 (**green**: `TestRandomGroupLifeKeepsEveryRule`, 3 seeds x 340 steps = 1,020; leave and handover tests in `group_leave_test.go`) |
 | T-STORE-05 | remove: block row, left_at, no return by link, invite, or add; add by host lifts the block | store | G6 |
-| T-STORE-06 | seat: lowest free, reused after leave, never two people in a seat | property | G1 |
-| T-STORE-07 | sweeper: invite timeout, 30 s media lost, alone 30 s and 60 s, 8 hours | store with a fake clock | G1 |
-| T-STORE-08 | `RecoverAfterRestart` for a group: all media lost, deadlines set, return and drop paths | store | G2 |
-| T-STORE-09 | admission: cap respected across calls under concurrent starts | store | G1 |
-| T-STORE-10 | `participants_version` rises exactly once per change | store | G1 (**start, accept, decline, late answer, invite and upgrade green**; the rest come with items 5 to 8) |
-| T-STORE-11 | deleting an account that is in a call is refused `in_call`; after the call it works | store | G1 |
+| T-STORE-06 | seat: lowest free, reused after leave, never two people in a seat | property | G1 (**green**: `TestEverySeatGivenIsTheLowestFreeOneAgainstAModel` against a model, seats unique in the random test) |
+| T-STORE-07 | sweeper: invite timeout, 30 s media lost, alone 30 s and 60 s, 8 hours | store with a fake clock | G1 (**green** in `group_sweep_test.go`; time is moved by changing the stored timestamps, and each action re-checks its rule under the call lock) |
+| T-STORE-08 | `RecoverAfterRestart` for a group: all media lost, deadlines set, return and drop paths | store | G2 (**green**: `TestAfterARestartAGroupCallWaitsForItsPeopleInANewRoom`) |
+| T-STORE-09 | admission: cap respected across calls under concurrent starts | store | G1 (**green** in `group_admission_test.go`: start, 1:1 start and invite; 8 hosts at once never pass the cap) |
+| T-STORE-10 | `participants_version` rises exactly once per change | store | G1 (**start, accept, decline, late answer, invite, upgrade, leave and drop green**, and checked on every step of the random test; the rest come with items 7 and 8) |
+| T-STORE-11 | deleting an account that is in a call is refused `in_call`; after the call it works | store | G1 (**green**: `TestAnAccountInAGroupCallCannotBeDeletedUntilThePersonIsOut` in `internal/auth`) |
 
 ### Algorithms
 | Id | Test | Level | Gate |
@@ -57,22 +57,22 @@ while `node quality/validate.js` shows an error (`CLAUDE.md` rule 1).
 ### Protocol and compatibility
 | Id | Test | Level | Gate |
 |---|---|---|---|
-| T-PROTO-01 | fixtures in `testdata/protocol/` parse in Go, Dart and TypeScript | contract | G1 |
-| T-COMP-01 | the recorded message log of a 1:1 call from the previous release gets identical replies | contract | G1 |
-| T-COMP-02 | no `caps` in `hello`: no group message is ever sent; invite of such a person gives `update_required` | integration | G1 |
+| T-PROTO-01 | fixtures in `testdata/protocol/` parse in Go, Dart and TypeScript | contract | G1 (**green**: Go side, `TestTheGroupFixturesAreWhatTheServerReallySends`; the Dart and TypeScript sides come with G4 and G5) |
+| T-COMP-01 | the recorded message log of a 1:1 call from the previous release gets identical replies | contract | G1 (**green**: `TestTheRecordedOneToOneLogGetsIdenticalRepliesWhetherGroupsAreOffOrOnAndWithOrWithoutCaps`; the log was recorded on the G0 release, `49e07e7`; a changed 1:1 reply fails it) |
+| T-COMP-02 | no `caps` in `hello`: no group message is ever sent; invite of such a person gives `update_required` | integration | G1 (**green**: `TestAnOldAppIsNeverRungForAGroupAndTheInviterIsToldToUpdate`, `TestAnOldAppStaysSilentEvenIfAGroupMessageIsAimedAtIt`, `TestAnAppRegisteredBelowTheMinimumVersionCannotBeInvitedWhileOffline`) |
 | T-COMP-03 | an old APK makes and receives a 1:1 call on the new server (real phone, `13` step) | device | G8 |
 | T-COMP-04 | a new app on an old server hides group screens | integration | G4 |
 
 ### Media (headless Pion clients)
 | Id | Test | Level | Gate |
 |---|---|---|---|
-| T-MEDIA-01 | downlink: offer with 10 + 10 m-lines is answered; each slot carries the right person | media | G0, G2 |
-| T-MEDIA-02 | a person leaves and a new one takes the seat: the slot starts clean and waits for a keyframe | media | G2 |
+| T-MEDIA-01 | downlink: offer with 10 + 10 m-lines is answered; each slot carries the right person | media | G0, G2 (**green**: `TestEachSlotCarriesThePersonInThatSeatAndMyOwnStaysEmpty`) |
+| T-MEDIA-02 | a person leaves and a new one takes the seat: the slot starts clean and waits for a keyframe | media | G2 (**green**: `TestASeatPassesToANewPersonCleanlyAndTheOldOneIsCutOff`) |
 | T-MEDIA-03 | `want` changes layer within 1 s; a starved layer is replaced (existing P61 rule inside slots) | media | G3 |
 | T-MEDIA-04 | removal closes the removed person's media in under 1 s | media | G6 |
-| T-MEDIA-05 | 10 publishers, 10 downlinks, 5% loss: voice guessed under 1% (RED and NACK) | media | G2 |
-| T-MEDIA-06 | a forwarded packet carries none of the publisher's RTP header extensions; a viewer with 20 lines keeps receiving for 60 s | media | G2 |
-| T-MEDIA-07 | a packet without payload (padding) is neither forwarded nor counted as a live layer | media | G2, G3 |
+| T-MEDIA-05 | 10 publishers, 10 downlinks, 5% loss: voice guessed under 1% (RED and NACK) | media | G2 (**green**: `TestTenPeopleSeeAndHearEachOtherWithFivePercentLoss`; 60 s run: 15 of 269,345 voice frames missing, 0.006%; without redundant audio and resends 4.9%. Loss on the way to viewers only) |
+| T-MEDIA-06 | a forwarded packet carries none of the publisher's RTP header extensions; a viewer with 20 lines keeps receiving for 60 s | media | G2 (**green**: header check in the slot test; the 60 s run is `G2_SOAK=60s` on the ten person test) |
+| T-MEDIA-07 | a packet without payload (padding) is neither forwarded nor counted as a live layer | media | G2, G3 (**G2 part green**: `TestPaddingIsNotForwardedAndLeavesNoGap`, `TestPaddingAloneDoesNotMakeALayerLive`; 1:1 viewers are still sent padding, as before) |
 | T-MEDIA-08 | a seat or layer change shows the new picture within 1 s even right after the previous keyframe request: the server repeats the request every 300 ms until it arrives (G0-b: 0.4 s; asking once took 3 s); the stats line shows the wait | media | G3 |
 | T-MEDIA-09 | a layer the server asked to turn off may send nothing (phone) or only padding (Chrome) and is neither a fault nor live; the same silence on a layer that should be on is a fault; a layer switched on shows a picture within 1 s | media | G3 |
 | T-AUD-01 | silence suppression with redundant audio: sensible stats, no cut speech in a 30 s recording test | media | G0, G7 |
@@ -81,7 +81,7 @@ while `node quality/validate.js` shows an error (`CLAUDE.md` rule 1).
 | Id | Test | Gate |
 |---|---|---|
 | T-SEC-01 | every host-only message from a member: `not_host`, nothing changes (table-driven over all messages) | G6 |
-| T-SEC-02 | a ticket cannot publish as another name or join another room | G2 |
+| T-SEC-02 | a ticket cannot publish as another name or join another room | G2 (**green**: `TestOnlyASeatedPersonWithTheirOwnTicketGetsIn`, `TestAnOldTicketOpensNothingAfterTheGroupCallEnds`) |
 | T-SEC-03 | link strength and constant-time check; 128-bit | G6 |
 | T-SEC-04 | all rate limits trigger at their number and recover | G6 |
 | T-SEC-05 | `not_connected` before busy for invites; identical answers for unknown and unconnected | G1 (**start and invite paths green**) |
@@ -186,12 +186,12 @@ says the rule in plain words (as the existing tests do), and the AC id is in the
 
 ## 9. Tests for end-to-end encryption and network reach (ADR 22 and 23)
 The Go helper that writes and reads the frame format (test only) exists in first form in `spikes/g0/e2ee_test.go` (G0-e): `sealFrame`, `openFrame`, a vector made with
-Node's OpenSSL, and the keyframe test on 4,000 encrypted frames (0 wrong with the clear bytes, 2,005 wrong without). It moves to `internal/` with T-E2EE-01 at G2.
+Node's OpenSSL, and the keyframe test on 4,000 encrypted frames (0 wrong with the clear bytes, 2,005 wrong without). Since G2 the frame format is in `internal/e2eeframe` with the vector in `testdata/e2ee_vectors.json`; the spike stays as the G0 record.
 Shared vectors: `testdata/e2ee_vectors.json`, read by the Go, Dart and TypeScript tests; the phone's native encryptor must read the same vector (G0-e phone half read the browser worker's frames and wrote frames the worker read; the vector itself is still to be run on the phone in T-E2EE-08).
 
 | Id | Test | Level | Gate |
 |---|---|---|---|
-| T-E2EE-01 | the selector gets packets whose payload is random after the first bytes: keyframes are still found, layers still switch, nothing is rejected | unit (Go) | G0-e, G2 |
+| T-E2EE-01 | the selector gets packets whose payload is random after the first bytes: keyframes are still found, layers still switch, nothing is rejected | unit (Go) | G0-e, G2 (**green**: `TestTheSelectorSwitchesLayersOnEncryptedFramesAndPassesThemOnUnchanged`) |
 | T-E2EE-02 | key envelope: round trip; wrong receiver, changed additional data, wrong epoch, bad signature all fail | unit x3 | G6a |
 | T-E2EE-03 | a scripted encrypted call: everything the server sent, stored (database dump) and logged holds no call key and no private key | integration | G6a |
 | T-E2EE-04 | rekey on leave, remove and drop: a headless client with the old key cannot decrypt frames of the new epoch; the others can; **no remaining person has a gap between frames over 500 ms** (G0-e: a key that arrived late froze the picture for 3 s or more) | media | G6a |

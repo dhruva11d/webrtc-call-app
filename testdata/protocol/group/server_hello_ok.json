@@ -1,0 +1,1 @@
+{"v":1,"type":"hello.ok","open_call":{"v":1,"type":"call.participants","call_id":"C1","kind":"group","state":"active","version":3,"host_id":"U1","max":10,"participants":[{"user_id":"U1","name":"Dhruva","seat":0,"status":"joined","muted":false,"camera_off":false,"joined_at":"2026-01-01T10:00:00Z","media":"idle"}]},"server_caps":["group"]}

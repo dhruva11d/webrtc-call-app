@@ -157,7 +157,7 @@ After the first week of real use: read the metrics and the call logs; list defec
 | R8 | (optional, after G7a) `TURN_ENABLED=on` | the web page or the call path at 443 breaks |
 
 **Rollback.** `E2EE_CALLS=off` stops new calls from being encrypted; running calls keep their mode. `TCP_MEDIA_PORT=0` closes the
-TCP path. Migration `0004` is additive, so the previous program runs on it (rehearsed with T-OPS-01).
+TCP path. Migration `0005` is additive, so the previous program runs on it (rehearsed with T-OPS-01).
 
 **Compatibility.** An app without the `e2ee` capability can make and receive 1:1 and group calls that are **not** encrypted
 (when `E2EE_CALLS` is off or it started the call) but is refused encrypted calls (`e2ee_required`). Two new apps with the flag on

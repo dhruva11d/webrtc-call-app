@@ -46,6 +46,8 @@ var (
 	// call attempt can never be used to learn anything about a person.
 	ErrNotConnected = errors.New("you are not connected to that person")
 	ErrInvalid      = errors.New("invalid request")
+	// ErrServerBusy means the server-wide cap on people is reached (protocol: server_busy).
+	ErrServerBusy = errors.New("the server is busy")
 )
 
 // Timers are how long each waiting state lasts. They are stored as absolute deadlines in the call row.
@@ -79,6 +81,11 @@ type View struct {
 type Store struct {
 	pool   *pgxpool.Pool
 	Timers Timers
+	// MaxPeople is the server-wide cap on people who are joined or ringing in all calls (ADR 21). 0 means no cap.
+	MaxPeople int
+	// AwaitMedia is set when a media server reports who is sending: a person who joins a group call and never does is
+	// then dropped like one whose media was lost. Without a media server nobody would ever be heard from.
+	AwaitMedia bool
 }
 
 func NewStore(pool *pgxpool.Pool) *Store { return &Store{pool: pool, Timers: DefaultTimers} }
@@ -134,6 +141,11 @@ func (s *Store) Start(ctx context.Context, requestID, callerID, calleeID string)
 func (s *Store) insert(ctx context.Context, requestID, callerID, calleeID, state, reason string) (call Call, existing bool, err error) {
 	call = Call{State: state, EndReason: reason, CallerID: callerID, CalleeID: calleeID}
 	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		if state != StateEnded {
+			if err := s.lockAdmission(ctx, tx); err != nil {
+				return err
+			}
+		}
 		if requestID != "" {
 			// Copies of one request queue up here, so the second sees the first one's call instead of
 			// failing as "already in a call".
@@ -181,6 +193,9 @@ func (s *Store) insert(ctx context.Context, requestID, callerID, calleeID, state
 			if _, err := tx.Exec(ctx, "INSERT INTO call_participants (call_id, user_id, role) VALUES ($1, $2, $3)", call.ID, r[0], r[1]); err != nil {
 				return err
 			}
+		}
+		if err := s.checkAdmission(ctx, tx); err != nil {
+			return err
 		}
 		kind := state
 		if reason != "" {
@@ -382,7 +397,7 @@ func (s *Store) setState(ctx context.Context, tx pgx.Tx, callID, state, event, a
 // process, so after a restart no call has any media and nothing would ever report that. Each answered call
 // gets a new media room, which makes a phone join again instead of keeping its dead connection, and a
 // fresh deadline, so that a call nobody comes back to is ended by the sweeper.
-// Group calls are left alone here until their own recovery exists (G2, T-STORE-08).
+// A group call keeps its state: each person in it is marked as lost, and whoever does not come back is dropped.
 func (s *Store) RecoverAfterRestart(ctx context.Context) (int64, error) {
 	tag, err := s.pool.Exec(ctx, `
 		WITH moved AS (
@@ -391,8 +406,15 @@ func (s *Store) RecoverAfterRestart(ctx context.Context) (int64, error) {
 				state_deadline = now() + CASE state WHEN 'connecting' THEN $1::bigint ELSE $2::bigint END * interval '1 microsecond'
 			WHERE kind = 'direct' AND state IN ('connecting', 'active', 'reconnecting')
 			RETURNING id),
-		people AS (UPDATE call_participants p SET media_state = 'lost' FROM moved WHERE p.call_id = moved.id)
-		INSERT INTO call_events (call_id, kind) SELECT id, 'reconnecting' FROM moved`,
+		people AS (UPDATE call_participants p SET media_state = 'lost' FROM moved WHERE p.call_id = moved.id),
+		groups AS (
+			UPDATE calls SET media_room = replace(gen_random_uuid()::text, '-', ''), participants_version = participants_version + 1
+			WHERE kind = 'group' AND state <> 'ended'
+			RETURNING id),
+		members AS (
+			UPDATE call_participants p SET media_state = 'lost', lost_at = now() FROM groups
+			WHERE p.call_id = groups.id AND p.status = 'joined' AND p.left_at IS NULL)
+		INSERT INTO call_events (call_id, kind) SELECT id, 'reconnecting' FROM moved UNION ALL SELECT id, 'reconnecting' FROM groups`,
 		s.Timers.Connect.Microseconds(), s.Timers.Reconnect.Microseconds())
 	if err != nil {
 		return 0, err

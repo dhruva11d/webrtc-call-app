@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"strconv"
 	"strings"
 	"time"
 
@@ -42,6 +43,12 @@ func ringer(tokens push.Tokens) events.Pusher {
 	return &push.Ringer{Tokens: tokens, Sender: sender}
 }
 
+// envInt reads a whole number from the environment; anything else, or nothing, is 0.
+func envInt(name string) int {
+	n, _ := strconv.Atoi(os.Getenv(name))
+	return max(n, 0)
+}
+
 func main() {
 	addr := flag.String("addr", "127.0.0.1:8099", "HTTP address of the control API")
 	sfuURL := flag.String("sfu-url", "", "address phones use to reach the media server (default: http://ADDR; use the tailnet address for real phones)")
@@ -50,6 +57,9 @@ func main() {
 	viewerPorts := flag.String("viewer-udp-ports", "", "UDP port range for viewers, for example 50001-50100")
 	logDir := flag.String("log-dir", "calllogs", "directory where phones upload call logs")
 	webOrigins := flag.String("web-origins", os.Getenv("WEB_ORIGINS"), "comma-separated web pages, besides this server's own address, that may open the events socket, for example https://calls.vercel.app")
+	groupCalls := flag.Bool("group-calls", os.Getenv("GROUP_CALLS") == "on", "turn group calls on (env GROUP_CALLS=on); off, the server answers like before and hello.ok lists no group capability")
+	groupMin := flag.String("group-min-app-version", os.Getenv("GROUP_MIN_APP_VERSION"), "oldest registered app version that may be invited into a group call, for example 1.4.0+12; empty means no check")
+	maxPeople := flag.Int("max-people", envInt("ADMISSION_MAX_PEOPLE"), "most people who may be in calls at once, ringing ones included; 0 means no cap (env ADMISSION_MAX_PEOPLE)")
 	flag.Parse()
 
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
@@ -82,7 +92,12 @@ func main() {
 	deviceService := devices.NewService(pool)
 	devices.Routes(mux, deviceService, service.Require)
 	store, hub := calls.NewStore(pool), events.NewHub()
+	store.MaxPeople = *maxPeople
 	callEvents := events.NewServer(service, store, hub)
+	callEvents.GroupCalls, callEvents.GroupMinAppVersion = *groupCalls, *groupMin
+	if *groupCalls {
+		log.Printf("api: group calls are on (people cap %d, oldest app %q)", *maxPeople, *groupMin)
+	}
 	callEvents.Push = ringer(deviceService)
 	for _, o := range strings.Split(*webOrigins, ",") {
 		if o = strings.TrimSpace(o); o != "" {

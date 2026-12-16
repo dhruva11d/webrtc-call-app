@@ -34,6 +34,7 @@ type Authenticator interface {
 // MediaIssuer makes the ticket one person needs to join the media room of a call.
 type MediaIssuer interface {
 	For(room, userID, peerID string) mediatoken.Info
+	ForGroup(room, userID string, seat int) mediatoken.GroupInfo
 }
 
 // Pusher reaches the callee's phone when its app is closed; push.Ringer, or a fake in tests.
@@ -59,6 +60,10 @@ type Server struct {
 	// MediaObserved is true when the SFU reports media presence itself (Presence). A phone's own
 	// media.state is then only acknowledged, so it cannot overrule what the SFU sees.
 	MediaObserved bool
+	// GroupCalls turns group calls on: hello.ok then lists "group" in server_caps (docs/group-call/06 section 1).
+	GroupCalls bool
+	// GroupMinAppVersion is the oldest registered app version that may be invited into a group call; "" means no check.
+	GroupMinAppVersion string
 
 	presence chan presenceEvent
 
@@ -71,8 +76,10 @@ type Server struct {
 	// example the page on Vercel). Each is exactly scheme://host. A socket still needs a valid login.
 	WebOrigins []string
 
-	upgrader websocket.Upgrader
-	limit    *httpapi.Limiter
+	upgrader        websocket.Upgrader
+	limit           *httpapi.Limiter
+	inviteLimit     *httpapi.Limiter
+	groupStartLimit *httpapi.Limiter
 }
 
 func NewServer(a Authenticator, store *calls.Store, hub *Hub) *Server {
@@ -82,7 +89,8 @@ func NewServer(a Authenticator, store *calls.Store, hub *Hub) *Server {
 		IdleAfter:   35 * time.Second,
 		upgrader:    websocket.Upgrader{ReadBufferSize: 1024, WriteBufferSize: 1024},
 		limit:       httpapi.NewLimiter(60, 10*time.Second),
-		presence:    make(chan presenceEvent, 1024),
+		inviteLimit: httpapi.NewLimiter(10, time.Minute), groupStartLimit: httpapi.NewLimiter(5, time.Minute),
+		presence: make(chan presenceEvent, 1024),
 	}
 	s.upgrader.CheckOrigin = s.originAllowed
 	return s
@@ -114,12 +122,13 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	conn.SetReadLimit(maxMessage)
 
-	id, ok := s.hello(conn)
+	id, caps, ok := s.hello(conn)
 	if !ok {
 		conn.Close()
 		return
 	}
 	c := newClient(id.UserID, conn)
+	c.caps = caps
 	go c.writeLoop()
 	defer func() {
 		s.Hub.remove(c)
@@ -137,9 +146,25 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		c.close(websocket.CloseInternalServerErr, "")
 		return
 	}
-	ok2 := helloOK{V: version, Type: "hello.ok"}
+	ok2 := helloOK{V: version, Type: "hello.ok", ServerCaps: []string{}}
+	if s.GroupCalls {
+		ok2.ServerCaps = []string{"group"}
+	}
 	if open != nil {
 		ok2.OpenCall = viewJSON(*open)
+	} else if s.GroupCalls && caps["group"] {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		snap, err := s.Calls.OpenGroup(ctx, id.UserID)
+		cancel()
+		if err != nil {
+			log.Printf("events: group snapshot for a user failed: %v", err)
+			c.sendJSON(fail("", "internal", ""))
+			c.close(websocket.CloseInternalServerErr, "")
+			return
+		}
+		if snap != nil {
+			ok2.OpenCall = snapshotMsg(*snap, "call.participants")
+		}
 	}
 	c.sendJSON(ok2)
 
@@ -156,11 +181,11 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 }
 
 // hello reads the first message, which must be a valid hello. It answers a refusal itself.
-func (s *Server) hello(conn *websocket.Conn) (auth.Identity, bool) {
+func (s *Server) hello(conn *websocket.Conn) (auth.Identity, map[string]bool, bool) {
 	conn.SetReadDeadline(time.Now().Add(s.HelloWithin))
 	_, data, err := conn.ReadMessage()
 	if err != nil {
-		return auth.Identity{}, false
+		return auth.Identity{}, nil, false
 	}
 	var m inbound
 	switch {
@@ -174,7 +199,11 @@ func (s *Server) hello(conn *websocket.Conn) (auth.Identity, bool) {
 		id, err := s.Auth.Authenticate(ctx, m.AccessToken)
 		switch {
 		case err == nil:
-			return id, true
+			caps := map[string]bool{}
+			for _, name := range m.Caps {
+				caps[name] = true
+			}
+			return id, caps, true
 		case errors.Is(err, auth.ErrUnauthorized):
 			refuse(conn, fail("", "unauthorized", ""), closeSignedOut)
 		default:
@@ -182,7 +211,7 @@ func (s *Server) hello(conn *websocket.Conn) (auth.Identity, bool) {
 			refuse(conn, fail("", "internal", ""), websocket.CloseInternalServerErr)
 		}
 	}
-	return auth.Identity{}, false
+	return auth.Identity{}, nil, false
 }
 
 func refuse(conn *websocket.Conn, f failure, code int) {
@@ -242,26 +271,51 @@ func (s *Server) dispatch(c *client, id auth.Identity, data []byte) bool {
 			Type string `json:"type"`
 		}{version, "pong"})
 	case "call.start":
-		s.start(ctx, c, id, m)
+		if len(m.ToUserIDs) > 0 {
+			s.startGroup(ctx, c, id, m)
+		} else {
+			s.start(ctx, c, id, m)
+		}
 	case "call.received":
 		s.received(ctx, c, id, m)
+	case "call.invite":
+		s.inviteGroup(ctx, c, id, m)
+	case "call.leave":
+		s.leave(ctx, c, id, m)
 	case "call.accept":
-		if call, ok := s.transition(ctx, c, id, m, s.Calls.Accept); ok && call.Changed && call.State == calls.StateConnecting {
+		if s.isGroup(ctx, id.UserID, m.CallID) {
+			s.answerGroup(ctx, c, id, m, s.Calls.AcceptGroup)
+		} else if call, ok := s.transition(ctx, c, id, m, s.Calls.Accept); ok && call.Changed && call.State == calls.StateConnecting {
 			s.sendMedia(c, call, id.UserID)
 			s.sendMediaTo(call, peerOf(call, id.UserID))
 		}
 	case "call.media":
 		s.renewMedia(ctx, c, id, m)
 	case "call.decline":
-		s.transition(ctx, c, id, m, s.Calls.Decline)
+		if s.isGroup(ctx, id.UserID, m.CallID) {
+			s.answerGroup(ctx, c, id, m, s.Calls.DeclineGroup)
+		} else {
+			s.transition(ctx, c, id, m, s.Calls.Decline)
+		}
 	case "call.cancel":
 		// Changed to ended: the ring was cancelled, or its time ran out as this arrived.
-		if call, ok := s.transition(ctx, c, id, m, s.Calls.Cancel); ok && call.Changed && call.State == calls.StateEnded {
+		if s.isGroup(ctx, id.UserID, m.CallID) {
+			s.cancelGroup(ctx, c, id, m)
+		} else if call, ok := s.transition(ctx, c, id, m, s.Calls.Cancel); ok && call.Changed && call.State == calls.StateEnded {
 			stopRinging(ctx, s.Calls, s.Push, call)
 		}
 	case "call.end":
-		s.transition(ctx, c, id, m, s.Calls.End)
+		if s.isGroup(ctx, id.UserID, m.CallID) {
+			c.sendJSON(fail(m.ID, "wrong_kind", "a group call is left with call.leave"))
+		} else {
+			s.transition(ctx, c, id, m, s.Calls.End)
+		}
 	case "media.state":
+		// In a group call only the media server says who is sending: the phone's report is acknowledged and no more.
+		if s.isGroup(ctx, id.UserID, m.CallID) {
+			s.received(ctx, c, id, m)
+			return true
+		}
 		s.transition(ctx, c, id, m, func(ctx context.Context, callID, userID string) (calls.Call, error) {
 			if s.MediaObserved {
 				v, err := s.Calls.Get(ctx, callID, userID)
@@ -321,6 +375,15 @@ func stopRinging(ctx context.Context, store *calls.Store, p Pusher, call calls.C
 }
 
 func (s *Server) received(ctx context.Context, c *client, id auth.Identity, m inbound) {
+	if s.isGroup(ctx, id.UserID, m.CallID) {
+		snap, err := s.Calls.Snapshot(ctx, m.CallID, id.UserID)
+		if err != nil {
+			s.reject(c, m.ID, err)
+			return
+		}
+		c.sendJSON(groupState(calls.GroupCall{ID: snap.CallID, State: snap.State}, m.ID))
+		return
+	}
 	v, err := s.Calls.Get(ctx, m.CallID, id.UserID)
 	if err != nil {
 		s.reject(c, m.ID, err)
@@ -377,6 +440,10 @@ func (s *Server) sendMediaTo(call calls.Call, userID string) {
 // renewMedia gives a new ticket to a person whose first one expired, for example after the phone
 // changed network in a long call and has to join the media room again.
 func (s *Server) renewMedia(ctx context.Context, c *client, id auth.Identity, m inbound) {
+	if s.isGroup(ctx, id.UserID, m.CallID) {
+		s.renewGroupMedia(ctx, c, id, m)
+		return
+	}
 	v, err := s.Calls.Get(ctx, m.CallID, id.UserID)
 	if err != nil {
 		s.reject(c, m.ID, err)
@@ -401,6 +468,34 @@ func (s *Server) peerState(ctx context.Context, c *client, id auth.Identity, m i
 	}
 }
 
+// leave is call.leave: a joined person leaves a group call. A 1:1 call is ended with call.end, so it is wrong_kind.
+func (s *Server) leave(ctx context.Context, c *client, id auth.Identity, m inbound) {
+	if !s.GroupCalls {
+		c.sendJSON(fail(m.ID, "unavailable", "group calls are not available"))
+		return
+	}
+	if k, err := s.Calls.KindFor(ctx, m.CallID, id.UserID); err == nil && k == "direct" {
+		c.sendJSON(fail(m.ID, "wrong_kind", "a 1:1 call is ended with call.end"))
+		return
+	}
+	s.answerGroup(ctx, c, id, m, s.Calls.Leave)
+}
+
+// cancelGroup is call.cancel on a group call: the host calls off a ring nobody answered. Once somebody has answered
+// there is nothing to cancel, so the request is bad_request and call.leave is the way out.
+func (s *Server) cancelGroup(ctx context.Context, c *client, id auth.Identity, m inbound) {
+	snap, err := s.Calls.Snapshot(ctx, m.CallID, id.UserID)
+	if err != nil {
+		s.reject(c, m.ID, err)
+		return
+	}
+	if snap.State != calls.StateRinging || snap.HostID != id.UserID {
+		c.sendJSON(fail(m.ID, "bad_request", "only the host can cancel a call nobody has answered"))
+		return
+	}
+	s.answerGroup(ctx, c, id, m, s.Calls.Leave)
+}
+
 func peerOf(c calls.Call, me string) string {
 	if c.CallerID == me {
 		return c.CalleeID
@@ -419,6 +514,12 @@ func (s *Server) reject(c *client, replyTo string, err error) {
 		c.sendJSON(fail(replyTo, "caller_busy", ""))
 	case errors.Is(err, calls.ErrInvalid):
 		c.sendJSON(fail(replyTo, "bad_request", ""))
+	case errors.Is(err, calls.ErrCallFull):
+		c.sendJSON(fail(replyTo, "call_full", ""))
+	case errors.Is(err, calls.ErrServerBusy):
+		c.sendJSON(fail(replyTo, "server_busy", ""))
+	case errors.Is(err, calls.ErrWrongKind):
+		c.sendJSON(fail(replyTo, "wrong_kind", ""))
 	default:
 		log.Printf("events: request failed: %v", err)
 		c.sendJSON(fail(replyTo, "internal", ""))
@@ -464,7 +565,8 @@ func (s *Server) applyPresence(ev presenceEvent) {
 	call, err := s.Calls.MediaByRoom(ctx, ev.room, ev.user, ev.up)
 	switch {
 	case errors.Is(err, calls.ErrNotFound):
-		return // not a running call: a lab room, or a call that has already ended
+		s.applyGroupPresence(ctx, ev)
+		return
 	case err != nil:
 		log.Printf("events: presence failed: %v", err)
 		return

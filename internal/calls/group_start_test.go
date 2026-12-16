@@ -308,8 +308,8 @@ func TestTwoHostsRacingForTheSamePersonRingItOnce(t *testing.T) {
 }
 
 // The 1:1 sweeper joins on a caller and a callee. A group call has neither, so without a guard it would end a group call
-// at its first deadline and tell nobody. Group calls get their own sweeper rules in G1 item 8.
-func TestTheOneToOneSweeperAndRestartLeaveGroupCallsAlone(t *testing.T) {
+// at its first deadline and tell nobody. Group calls have their own sweeper rules, and their restart is T-STORE-08.
+func TestTheOneToOneSweeperLeavesGroupCallsAlone(t *testing.T) {
 	s, pool := setup(t)
 	ctx := context.Background()
 	host, others := crowd(t, pool, "grp", 2)
@@ -323,18 +323,6 @@ func TestTheOneToOneSweeperAndRestartLeaveGroupCallsAlone(t *testing.T) {
 	pool.QueryRow(ctx, `SELECT state FROM calls WHERE id = $1`, g.ID).Scan(&state)
 	if state != StateRinging {
 		t.Fatalf("the group call is now %q, the 1:1 sweeper must not end it", state)
-	}
-
-	pool.Exec(ctx, `UPDATE calls SET state = 'active', state_deadline = NULL WHERE id = $1`, g.ID)
-	var room string
-	pool.QueryRow(ctx, `SELECT media_room FROM calls WHERE id = $1`, g.ID).Scan(&room)
-	if _, err := s.RecoverAfterRestart(ctx); err != nil {
-		t.Fatal(err)
-	}
-	var state2, room2 string
-	pool.QueryRow(ctx, `SELECT state, media_room FROM calls WHERE id = $1`, g.ID).Scan(&state2, &room2)
-	if state2 != StateActive || room2 != room {
-		t.Fatalf("after a restart the group call is %q in room %q (was active in %q): group recovery is G2", state2, room2, room)
 	}
 }
 

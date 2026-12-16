@@ -1,0 +1,189 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>Group lab</title>
+<style>
+body{font-family:sans-serif;margin:16px}
+#tiles{display:grid;grid-template-columns:repeat(5,minmax(180px,1fr));gap:8px;margin:12px 0}
+.tile{border:1px solid #ccc;padding:4px}
+.tile video{width:100%;aspect-ratio:16/9;background:#000;display:block}
+.tile small{display:block;font-family:monospace;color:#444;min-height:2.6em}
+pre{background:#f4f4f4;padding:8px;max-height:200px;overflow:auto}
+</style>
+</head><body>
+<h3>Group lab: ten seats on one downlink</h3>
+<p>Run the lab server without <code>SFU_ROOM_SECRET</code>, then open this page on the same PC.
+  <code>?room=demo&amp;bots=9&amp;camera=1</code>. The test people draw at 640x360 and so send only two sizes:
+  <code>grid</code> shows 160x90, <code>main</code> and <code>full</code> 320x180.</p>
+<button id="start">Join</button>
+<label><input type="checkbox" id="hear"> hear the others</label>
+<b id="status"></b>
+<div id="tiles"></div>
+<pre id="log"></pre>
+<script>
+const params = new URLSearchParams(location.search);
+const room = params.get("room") || "demo";
+const bots = Math.min(9, Math.max(0, Number(params.get("bots") ?? 9)));
+const useCamera = params.get("camera") !== "0";
+const SLOTS = 10;
+const $ = id => document.getElementById(id);
+const log = m => { $("log").textContent += new Date().toISOString().slice(11, 23) + " " + m + "\n"; };
+const names = ["me", ...Array.from({ length: bots }, (_, i) => "bot" + (i + 1))];
+const tiles = [];
+const tier = Array(SLOTS).fill("grid");
+let sub = "", down = null;
+
+for (let k = 0; k < SLOTS; k++) {
+  const el = document.createElement("div");
+  el.className = "tile";
+  const video = Object.assign(document.createElement("video"), { autoplay: true, muted: true, playsInline: true });
+  const text = document.createElement("small");
+  const select = document.createElement("select");
+  for (const t of ["grid", "main", "full", "hidden"]) select.add(new Option(t, t));
+  select.onchange = () => { tier[k] = select.value; sendWant(); };
+  el.append(video, text, select);
+  $("tiles").append(el);
+  tiles.push({ video, text, stream: new MediaStream(), last: {} });
+  text.textContent = `seat ${k}: ${names[k] ?? "empty"}${k === 0 ? " (you: your own seat stays empty)" : ""}`;
+}
+$("hear").onchange = e => tiles.forEach(t => { t.video.muted = !e.target.checked; });
+
+// Attached with the first track: a video waiting on an empty stream keeps the page from ever finishing its load.
+function show(tile, track) {
+  tile.stream.addTrack(track);
+  if (!tile.video.srcObject) tile.video.srcObject = tile.stream;
+}
+
+const post = async (path, query, body) => {
+  const res = await fetch(path + "?" + new URLSearchParams(query), { method: "POST", body: JSON.stringify(body) });
+  if (!res.ok) throw new Error(`${path}: HTTP ${res.status} ${(await res.text()).trim()}`);
+  return res;
+};
+
+const gathered = pc => new Promise(done => {
+  if (pc.iceGatheringState === "complete") return done();
+  pc.addEventListener("icegatheringstatechange", () => pc.iceGatheringState === "complete" && done());
+});
+
+async function offer(pc) {
+  await pc.setLocalDescription(await pc.createOffer());
+  await gathered(pc);
+  return pc.localDescription;
+}
+
+function watchState(pc, who) {
+  pc.onconnectionstatechange = () => {
+    log(`${who}: ${pc.connectionState}`);
+    if (pc.connectionState === "failed") pc.close();
+  };
+}
+
+// A test person: a picture that moves, with their name, and a quiet tone of their own.
+function drawn(name, index, audioContext) {
+  const canvas = Object.assign(document.createElement("canvas"), { width: 640, height: 360 });
+  const g = canvas.getContext("2d");
+  let n = 0;
+  setInterval(() => {
+    g.fillStyle = `hsl(${index * 37}, 45%, 35%)`;
+    g.fillRect(0, 0, 640, 360);
+    g.fillStyle = "white";
+    g.font = "bold 90px sans-serif";
+    g.fillText(name, 40, 180);
+    g.font = "32px monospace";
+    g.fillText(String(n++), 40, 250);
+    g.fillRect((n * 9) % 640, 300, 40, 30);
+  }, 100);
+  const tone = audioContext.createOscillator(), gain = audioContext.createGain(), out = audioContext.createMediaStreamDestination();
+  tone.frequency.value = 220 + index * 60;
+  gain.gain.value = 0.03;
+  tone.connect(gain).connect(out);
+  tone.start();
+  return new MediaStream([...canvas.captureStream(10).getVideoTracks(), ...out.stream.getAudioTracks()]);
+}
+
+async function publish(name, media) {
+  const pc = new RTCPeerConnection({ iceServers: [] });
+  watchState(pc, name + " sends");
+  pc.addTransceiver(media.getAudioTracks()[0], { direction: "sendonly" });
+  const video = pc.addTransceiver(media.getVideoTracks()[0], {
+    direction: "sendonly",
+    sendEncodings: [{ rid: "q", scaleResolutionDownBy: 4, maxBitrate: 150000 },
+      { rid: "h", scaleResolutionDownBy: 2, maxBitrate: 500000 }, { rid: "f", maxBitrate: 1500000 }],
+  });
+  video.setCodecPreferences(RTCRtpSender.getCapabilities("video").codecs.filter(c => c.mimeType === "video/VP8"));
+  const res = await post("/simulcast", { room, user: name }, await offer(pc));
+  await pc.setRemoteDescription(await res.json());
+}
+
+async function openDownlink() {
+  down = new RTCPeerConnection({ iceServers: [] });
+  watchState(down, "downlink");
+  for (const kind of ["audio", "video"])
+    for (let k = 0; k < SLOTS; k++) down.addTransceiver(kind, { direction: "recvonly" });
+  down.ontrack = e => {
+    const seat = Number(e.streams[0]?.id.replace("seat", ""));
+    if (tiles[seat]) show(tiles[seat], e.track);
+  };
+  const res = await post("/simulcast-down", { room, user: "me" }, await offer(down));
+  sub = res.headers.get("X-Sub-Id");
+  await down.setRemoteDescription(await res.json());
+}
+
+async function sendWant() {
+  if (!sub) return;
+  try {
+    await post("/simulcast-want", {}, { sub, want: tier.map((t, seat) => ({ seat, tier: t, pinned: false })) });
+    log("want: " + tier.join(" "));
+  } catch (e) { log(e.message); }
+}
+
+async function stats() {
+  if (!down) return;
+  const report = await down.getStats();
+  const now = performance.now();
+  report.forEach(s => {
+    if (s.type !== "inbound-rtp") return;
+    const mid = Number(s.mid), seat = mid % SLOTS, tile = tiles[seat];
+    if (!tile) return;
+    const last = tile.last[s.kind] ?? { bytes: 0, frames: 0, at: now - 2000 };
+    const secs = (now - last.at) / 1000;
+    tile.last[s.kind] = { bytes: s.bytesReceived, frames: s.framesDecoded ?? 0, at: now };
+    if (s.kind === "video") {
+      tile.kbps = (s.bytesReceived - last.bytes) * 8 / secs / 1000;
+      tile.fps = ((s.framesDecoded ?? 0) - last.frames) / secs;
+      tile.size = s.frameWidth ? `${s.frameWidth}x${s.frameHeight}` : "-";
+    } else {
+      tile.voice = s.bytesReceived > last.bytes;
+    }
+  });
+  let showing = 0, heard = 0;
+  tiles.forEach((t, k) => {
+    if (k === 0 || !names[k]) return;
+    if (t.fps > 0) showing++;
+    if (t.voice) heard++;
+    t.text.textContent = `seat ${k}: ${names[k]}\n${t.size ?? "-"} ${(t.fps ?? 0).toFixed(0)} fps ${(t.kbps ?? 0).toFixed(0)} kbps ${t.voice ? "voice" : ""}`;
+  });
+  $("status").textContent = `video from ${showing} of ${bots}, voice from ${heard} of ${bots}`;
+}
+
+async function join() {
+  $("start").disabled = true;
+  try {
+    const audioContext = new AudioContext();
+    await post("/simulcast-seats", { room }, Object.fromEntries(names.map((n, seat) => [n, seat])));
+    let mine;
+    if (useCamera) {
+      mine = await navigator.mediaDevices.getUserMedia({ audio: true, video: { width: 1280, height: 720 } })
+        .catch(e => { log("no camera: " + e.message); return null; });
+    }
+    await publish("me", mine ?? drawn("me", 0, audioContext));
+    if (mine) show(tiles[0], mine.getVideoTracks()[0]);
+    for (let i = 1; i < names.length; i++) await publish(names[i], drawn(names[i], i, audioContext));
+    await openDownlink();
+    setInterval(() => stats().catch(e => log(e.message)), 2000);
+    log("joined");
+  } catch (e) {
+    log(e.message);
+    $("start").disabled = false;
+  }
+}
+$("start").onclick = join;
+</script></body></html>

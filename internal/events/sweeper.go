@@ -34,7 +34,28 @@ func (s *Sweeper) Sweep(ctx context.Context) (int, error) {
 			s.Rooms.CloseRoom(c.MediaRoom)
 		}
 	}
-	return len(ended), nil
+	return len(ended) + s.sweepGroups(ctx), nil
+}
+
+// sweepGroups applies the time rules of group calls and tells the people they changed. It returns how many calls changed.
+// A failure is logged and does not stop the 1:1 sweep: the next sweep looks again.
+func (s *Sweeper) sweepGroups(ctx context.Context) int {
+	n, ok := s.Notify.(GroupNotifier)
+	if !ok {
+		return 0
+	}
+	changes, err := s.Calls.ExpireGroups(ctx)
+	if err != nil {
+		if ctx.Err() == nil {
+			log.Printf("events: group sweep failed: %v", err)
+		}
+		return 0
+	}
+	t := tell{Calls: s.Calls, N: n, Rooms: s.Rooms, Push: s.Push}
+	for _, c := range changes {
+		t.changed(ctx, c.GroupCall, c.Told, "")
+	}
+	return len(changes)
 }
 
 // Run sweeps at once, so a restart settles everything that expired while the server was down, then

@@ -1,0 +1,564 @@
+[
+  {
+    "from": "a",
+    "send": {
+      "type": "ping"
+    },
+    "got": {
+      "a": [
+        {
+          "type": "pong",
+          "v": 1
+        }
+      ]
+    }
+  },
+  {
+    "from": "a",
+    "send": {
+      "id": "u1",
+      "type": "nonsense"
+    },
+    "got": {
+      "a": [
+        {
+          "code": "unknown_type",
+          "reply_to": "u1",
+          "type": "error",
+          "v": 1
+        }
+      ]
+    }
+  },
+  {
+    "from": "a",
+    "send": {
+      "to_user_id": "@b",
+      "type": "call.start"
+    },
+    "got": {
+      "a": [
+        {
+          "code": "bad_request",
+          "message": "call.start needs an id: it is what makes a retry safe",
+          "type": "error",
+          "v": 1
+        }
+      ]
+    }
+  },
+  {
+    "from": "a",
+    "send": {
+      "id": "s0",
+      "to_user_id": "@c",
+      "type": "call.start"
+    },
+    "got": {
+      "a": [
+        {
+          "code": "not_connected",
+          "reply_to": "s0",
+          "type": "error",
+          "v": 1
+        }
+      ]
+    }
+  },
+  {
+    "from": "a",
+    "send": {
+      "id": "s1",
+      "to_user_id": "@b",
+      "type": "call.start"
+    },
+    "got": {
+      "a": [
+        {
+          "call_id": "\u003ccall1\u003e",
+          "reply_to": "s1",
+          "state": "ringing",
+          "type": "call.state",
+          "v": 1
+        }
+      ],
+      "b": [
+        {
+          "call_id": "\u003ccall1\u003e",
+          "expires_at": "\u003ctime\u003e",
+          "from": {
+            "display_name": "Name loga",
+            "id": "@a"
+          },
+          "type": "call.incoming",
+          "v": 1
+        }
+      ]
+    }
+  },
+  {
+    "from": "a",
+    "send": {
+      "id": "s1",
+      "to_user_id": "@b",
+      "type": "call.start"
+    },
+    "got": {
+      "a": [
+        {
+          "call_id": "\u003ccall1\u003e",
+          "reply_to": "s1",
+          "state": "ringing",
+          "type": "call.state",
+          "v": 1
+        }
+      ],
+      "b": [
+        {
+          "call_id": "\u003ccall1\u003e",
+          "expires_at": "\u003ctime\u003e",
+          "from": {
+            "display_name": "Name loga",
+            "id": "@a"
+          },
+          "type": "call.incoming",
+          "v": 1
+        }
+      ]
+    }
+  },
+  {
+    "from": "b",
+    "send": {
+      "call_id": "\u003ccall1\u003e",
+      "id": "r1",
+      "type": "call.received"
+    },
+    "got": {
+      "a": [
+        {
+          "call_id": "\u003ccall1\u003e",
+          "type": "call.ringing",
+          "v": 1
+        }
+      ],
+      "b": [
+        {
+          "call_id": "\u003ccall1\u003e",
+          "reply_to": "r1",
+          "state": "ringing",
+          "type": "call.state",
+          "v": 1
+        }
+      ]
+    }
+  },
+  {
+    "from": "b",
+    "send": {
+      "call_id": "\u003ccall1\u003e",
+      "id": "k1",
+      "type": "call.accept"
+    },
+    "got": {
+      "a": [
+        {
+          "call_id": "\u003ccall1\u003e",
+          "state": "connecting",
+          "type": "call.state",
+          "v": 1
+        }
+      ],
+      "b": [
+        {
+          "call_id": "\u003ccall1\u003e",
+          "reply_to": "k1",
+          "state": "connecting",
+          "type": "call.state",
+          "v": 1
+        }
+      ]
+    }
+  },
+  {
+    "from": "b",
+    "send": {
+      "call_id": "\u003ccall1\u003e",
+      "id": "k2",
+      "type": "call.accept"
+    },
+    "got": {
+      "b": [
+        {
+          "call_id": "\u003ccall1\u003e",
+          "reply_to": "k2",
+          "state": "connecting",
+          "type": "call.state",
+          "v": 1
+        }
+      ]
+    }
+  },
+  {
+    "from": "a",
+    "send": {
+      "call_id": "\u003ccall1\u003e",
+      "id": "m1",
+      "state": "connected",
+      "type": "media.state"
+    },
+    "got": {
+      "a": [
+        {
+          "call_id": "\u003ccall1\u003e",
+          "reply_to": "m1",
+          "state": "connecting",
+          "type": "call.state",
+          "v": 1
+        }
+      ]
+    }
+  },
+  {
+    "from": "b",
+    "send": {
+      "call_id": "\u003ccall1\u003e",
+      "id": "m2",
+      "state": "connected",
+      "type": "media.state"
+    },
+    "got": {
+      "a": [
+        {
+          "call_id": "\u003ccall1\u003e",
+          "state": "active",
+          "type": "call.state",
+          "v": 1
+        }
+      ],
+      "b": [
+        {
+          "call_id": "\u003ccall1\u003e",
+          "reply_to": "m2",
+          "state": "active",
+          "type": "call.state",
+          "v": 1
+        }
+      ]
+    }
+  },
+  {
+    "from": "a",
+    "send": {
+      "call_id": "\u003ccall1\u003e",
+      "id": "p1",
+      "muted": true,
+      "type": "peer.state"
+    },
+    "got": {
+      "b": [
+        {
+          "call_id": "\u003ccall1\u003e",
+          "camera_off": false,
+          "muted": true,
+          "type": "peer.state",
+          "v": 1
+        }
+      ]
+    }
+  },
+  {
+    "from": "a",
+    "send": {
+      "call_id": "\u003ccall1\u003e",
+      "id": "e1",
+      "type": "call.end"
+    },
+    "got": {
+      "a": [
+        {
+          "call_id": "\u003ccall1\u003e",
+          "end_reason": "completed",
+          "reply_to": "e1",
+          "state": "ended",
+          "type": "call.state",
+          "v": 1
+        }
+      ],
+      "b": [
+        {
+          "call_id": "\u003ccall1\u003e",
+          "end_reason": "completed",
+          "state": "ended",
+          "type": "call.state",
+          "v": 1
+        }
+      ]
+    }
+  },
+  {
+    "from": "a",
+    "send": {
+      "call_id": "\u003ccall1\u003e",
+      "id": "e2",
+      "type": "call.end"
+    },
+    "got": {
+      "a": [
+        {
+          "call_id": "\u003ccall1\u003e",
+          "end_reason": "completed",
+          "reply_to": "e2",
+          "state": "ended",
+          "type": "call.state",
+          "v": 1
+        }
+      ]
+    }
+  },
+  {
+    "from": "a",
+    "send": {
+      "id": "s2",
+      "to_user_id": "@b",
+      "type": "call.start"
+    },
+    "got": {
+      "a": [
+        {
+          "call_id": "\u003ccall2\u003e",
+          "reply_to": "s2",
+          "state": "ringing",
+          "type": "call.state",
+          "v": 1
+        }
+      ],
+      "b": [
+        {
+          "call_id": "\u003ccall2\u003e",
+          "expires_at": "\u003ctime\u003e",
+          "from": {
+            "display_name": "Name loga",
+            "id": "@a"
+          },
+          "type": "call.incoming",
+          "v": 1
+        }
+      ]
+    }
+  },
+  {
+    "from": "b",
+    "send": {
+      "call_id": "\u003ccall2\u003e",
+      "id": "d1",
+      "type": "call.decline"
+    },
+    "got": {
+      "a": [
+        {
+          "call_id": "\u003ccall2\u003e",
+          "end_reason": "declined",
+          "state": "ended",
+          "type": "call.state",
+          "v": 1
+        }
+      ],
+      "b": [
+        {
+          "call_id": "\u003ccall2\u003e",
+          "end_reason": "declined",
+          "reply_to": "d1",
+          "state": "ended",
+          "type": "call.state",
+          "v": 1
+        }
+      ]
+    }
+  },
+  {
+    "from": "a",
+    "send": {
+      "id": "s3",
+      "to_user_id": "@b",
+      "type": "call.start"
+    },
+    "got": {
+      "a": [
+        {
+          "call_id": "\u003ccall3\u003e",
+          "reply_to": "s3",
+          "state": "ringing",
+          "type": "call.state",
+          "v": 1
+        }
+      ],
+      "b": [
+        {
+          "call_id": "\u003ccall3\u003e",
+          "expires_at": "\u003ctime\u003e",
+          "from": {
+            "display_name": "Name loga",
+            "id": "@a"
+          },
+          "type": "call.incoming",
+          "v": 1
+        }
+      ]
+    }
+  },
+  {
+    "from": "a",
+    "send": {
+      "call_id": "\u003ccall3\u003e",
+      "id": "c1",
+      "type": "call.cancel"
+    },
+    "got": {
+      "a": [
+        {
+          "call_id": "\u003ccall3\u003e",
+          "end_reason": "cancelled",
+          "reply_to": "c1",
+          "state": "ended",
+          "type": "call.state",
+          "v": 1
+        }
+      ],
+      "b": [
+        {
+          "call_id": "\u003ccall3\u003e",
+          "end_reason": "cancelled",
+          "state": "ended",
+          "type": "call.state",
+          "v": 1
+        }
+      ]
+    }
+  },
+  {
+    "from": "a",
+    "send": {
+      "id": "s4",
+      "to_user_id": "@b",
+      "type": "call.start"
+    },
+    "got": {
+      "a": [
+        {
+          "call_id": "\u003ccall4\u003e",
+          "reply_to": "s4",
+          "state": "ringing",
+          "type": "call.state",
+          "v": 1
+        }
+      ],
+      "b": [
+        {
+          "call_id": "\u003ccall4\u003e",
+          "expires_at": "\u003ctime\u003e",
+          "from": {
+            "display_name": "Name loga",
+            "id": "@a"
+          },
+          "type": "call.incoming",
+          "v": 1
+        }
+      ]
+    }
+  },
+  {
+    "from": "c",
+    "send": {
+      "id": "s5",
+      "to_user_id": "@b",
+      "type": "call.start"
+    },
+    "got": {
+      "c": [
+        {
+          "call_id": "\u003ccall5\u003e",
+          "end_reason": "busy",
+          "reply_to": "s5",
+          "state": "ended",
+          "type": "call.state",
+          "v": 1
+        }
+      ]
+    }
+  },
+  {
+    "from": "c",
+    "send": {
+      "call_id": "\u003ccall4\u003e",
+      "id": "x1",
+      "type": "call.accept"
+    },
+    "got": {
+      "c": [
+        {
+          "code": "not_found",
+          "reply_to": "x1",
+          "type": "error",
+          "v": 1
+        }
+      ]
+    }
+  },
+  {
+    "from": "b",
+    "send": {
+      "call_id": "\u003ccall4\u003e",
+      "id": "k3",
+      "type": "call.accept"
+    },
+    "got": {
+      "a": [
+        {
+          "call_id": "\u003ccall4\u003e",
+          "state": "connecting",
+          "type": "call.state",
+          "v": 1
+        }
+      ],
+      "b": [
+        {
+          "call_id": "\u003ccall4\u003e",
+          "reply_to": "k3",
+          "state": "connecting",
+          "type": "call.state",
+          "v": 1
+        }
+      ]
+    }
+  },
+  {
+    "from": "b",
+    "send": {
+      "call_id": "\u003ccall4\u003e",
+      "id": "e3",
+      "type": "call.end"
+    },
+    "got": {
+      "a": [
+        {
+          "call_id": "\u003ccall4\u003e",
+          "end_reason": "cancelled",
+          "state": "ended",
+          "type": "call.state",
+          "v": 1
+        }
+      ],
+      "b": [
+        {
+          "call_id": "\u003ccall4\u003e",
+          "end_reason": "cancelled",
+          "reply_to": "e3",
+          "state": "ended",
+          "type": "call.state",
+          "v": 1
+        }
+      ]
+    }
+  }
+]

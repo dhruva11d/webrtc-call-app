@@ -20,6 +20,10 @@ type inbound struct {
 	State       string `json:"state"`
 	Muted       bool   `json:"muted"`
 	CameraOff   bool   `json:"camera_off"`
+	// Group calls (docs/group-call/06).
+	Caps      []string `json:"caps"`
+	ToUserIDs []string `json:"to_user_ids"`
+	UserID    string   `json:"user_id"`
 }
 
 type person struct {
@@ -36,6 +40,9 @@ type callState struct {
 	CallID    string `json:"call_id"`
 	State     string `json:"state"`
 	EndReason string `json:"end_reason,omitempty"`
+	// Kind is "group" for a group call and absent for a direct one. Busy lists the invitees who were not rung.
+	Kind string   `json:"kind,omitempty"`
+	Busy []string `json:"busy,omitempty"`
 }
 
 func stateOf(c calls.Call, replyTo string) callState {
@@ -48,6 +55,9 @@ type incoming struct {
 	CallID    string    `json:"call_id"`
 	From      person    `json:"from"`
 	ExpiresAt time.Time `json:"expires_at"`
+	// Only for a group call: kind is "group" and others_count is how many other people are in it.
+	Kind        string `json:"kind,omitempty"`
+	OthersCount *int   `json:"others_count,omitempty"`
 }
 
 type ringing struct {
@@ -65,9 +75,12 @@ type peerState struct {
 }
 
 type helloOK struct {
-	V        int       `json:"v"`
-	Type     string    `json:"type"`
-	OpenCall *callJSON `json:"open_call"`
+	V    int    `json:"v"`
+	Type string `json:"type"`
+	// OpenCall is a *callJSON for a direct call and a group snapshot for a group call, or null.
+	OpenCall any `json:"open_call"`
+	// ServerCaps is what this server offers: "group" when group calls are on. An app that does not see it hides group screens.
+	ServerCaps []string `json:"server_caps"`
 }
 
 type failure struct {
@@ -76,6 +89,8 @@ type failure struct {
 	ReplyTo string `json:"reply_to,omitempty"`
 	Code    string `json:"code"`
 	Message string `json:"message,omitempty"`
+	// Users are the people an update_required is about.
+	Users []string `json:"users,omitempty"`
 }
 
 func fail(replyTo, code, message string) failure {
@@ -98,10 +113,55 @@ func viewJSON(v calls.View) *callJSON {
 		Peer: person{ID: v.PeerID, DisplayName: v.PeerName}, Deadline: v.Deadline, CreatedAt: v.Created}
 }
 
+// groupAccepted is call.accepted for a group call: the media block names a seat instead of the people to watch.
+type groupAccepted struct {
+	V      int                  `json:"v"`
+	Type   string               `json:"type"`
+	CallID string               `json:"call_id"`
+	Kind   string               `json:"kind"`
+	Media  mediatoken.GroupInfo `json:"media"`
+}
+
 // accepted tells a person how to join the media room. Each person gets their own, with their own ticket.
 type accepted struct {
 	V      int             `json:"v"`
 	Type   string          `json:"type"`
 	CallID string          `json:"call_id"`
 	Media  mediatoken.Info `json:"media"`
+}
+
+type participantJSON struct {
+	UserID    string     `json:"user_id"`
+	Name      string     `json:"name"`
+	Seat      *int       `json:"seat"`
+	Status    string     `json:"status"`
+	Muted     bool       `json:"muted"`
+	CameraOff bool       `json:"camera_off"`
+	JoinedAt  *time.Time `json:"joined_at,omitempty"`
+	Media     string     `json:"media"`
+}
+
+// snapshotJSON is call.participants, and also the group call inside hello.ok (open_call) and GET /v1/calls/{id}.
+// An app applies it only when version is higher than the one it has. state is the call's state, so a snapshot alone is
+// enough to know whether the call is still ringing.
+type snapshotJSON struct {
+	V            int               `json:"v"`
+	Type         string            `json:"type"`
+	CallID       string            `json:"call_id"`
+	Kind         string            `json:"kind"`
+	State        string            `json:"state"`
+	Version      int64             `json:"version"`
+	HostID       string            `json:"host_id"`
+	Max          int               `json:"max"`
+	Participants []participantJSON `json:"participants"`
+}
+
+func snapshotMsg(s calls.Snapshot, typ string) snapshotJSON {
+	out := snapshotJSON{V: version, Type: typ, CallID: s.CallID, Kind: s.Kind, State: s.State, Version: s.Version, HostID: s.HostID, Max: s.Max,
+		Participants: make([]participantJSON, 0, len(s.Participants))}
+	for _, p := range s.Participants {
+		out.Participants = append(out.Participants, participantJSON{UserID: p.UserID, Name: p.Name, Seat: p.Seat, Status: p.Status,
+			Muted: p.Muted, CameraOff: p.CameraOff, JoinedAt: p.JoinedAt, Media: p.Media})
+	}
+	return out
 }

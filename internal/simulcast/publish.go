@@ -31,7 +31,16 @@ func PublishHandler(api *webrtc.API, auth *roomauth.Auth) http.HandlerFunc {
 		if !auth.Check(w, r, roomauth.RolePublish, room, user) {
 			return
 		}
+		if !rooms.seated(room, user) {
+			log.Printf("simulcast publisher refused: %s is not in the group call of room %s", user, room)
+			http.Error(w, "not in this call", http.StatusForbidden)
+			return
+		}
 		sim, allowed := rooms.claim(room, user)
+		if !allowed && !rooms.seated(room, user) {
+			http.Error(w, "not in this call", http.StatusForbidden)
+			return
+		}
 		if !allowed {
 			log.Printf("simulcast publisher refused: room %s is full", room)
 			http.Error(w, "room is full", http.StatusConflict)
@@ -59,6 +68,12 @@ func PublishHandler(api *webrtc.API, auth *roomauth.Auth) http.HandlerFunc {
 		})
 
 		sim.startPublisher(pc)
+		// Removed, or the call ended, while the offer was on its way: nothing would ever close this connection.
+		if rooms.peek(room, user) != sim {
+			pc.Close()
+			http.Error(w, "not in this call", http.StatusForbidden)
+			return
+		}
 
 		pc.OnTrack(func(remote *webrtc.TrackRemote, receiver *webrtc.RTPReceiver) {
 			if remote.Kind() == webrtc.RTPCodecTypeAudio {

@@ -7,6 +7,7 @@ import (
 	"net/http"
 
 	"call-app/internal/bwe"
+	"call-app/internal/calls"
 	"call-app/internal/mediatoken"
 	"call-app/internal/roomauth"
 	"call-app/internal/rtc"
@@ -26,6 +27,10 @@ type MediaOptions struct {
 type roomCloser struct{}
 
 func (roomCloser) CloseRoom(room string) int { return simulcast.CloseRoom(room) }
+
+func (roomCloser) SetSeats(room string, version int64, seats map[string]int) {
+	simulcast.SetSeats(room, version, seats)
+}
 
 // MountMedia puts the SFU on mux and joins it to the call service in both directions: the call service
 // issues tickets and closes the rooms of finished calls, and the SFU reports who is sending media.
@@ -47,12 +52,15 @@ func MountMedia(mux *http.ServeMux, s *Server, o MediaOptions, ctx context.Conte
 		return nil, err
 	}
 	bwe.PublicIP = o.PublicIP
-	simulcast.SetRoomCapacity(2)
+	simulcast.SetRoomCapacity(2) // 1:1 rooms; a group room is bounded by its seats
 	simulcast.Routes(mux, rtc.NewAPI(rtc.Options{UDPPort: o.UDPPort, PublicIP: o.PublicIP}), checker, o.LogDir, false)
 
 	s.Media, s.Rooms, s.MediaObserved = issuer, roomCloser{}, true
+	if s.Calls != nil {
+		s.Calls.AwaitMedia = true
+	}
 	simulcast.StartPresence(ctx, simulcast.DefaultSilence, s.Presence)
 	go s.RunPresence(ctx)
-	log.Printf("media: served by this process, tickets point phones to %s, two publishers per room", o.SFUURL)
+	log.Printf("media: served by this process, tickets point phones to %s, %d publishers per 1:1 room and %d per group room", o.SFUURL, 2, calls.GroupMax)
 	return roomCloser{}, nil
 }

@@ -141,6 +141,45 @@ func TestAnAccountInACallCannotBeDeletedUntilTheCallEnds(t *testing.T) {
 	}
 }
 
+// T-STORE-11: a group call is a call too. A person who is ringing, joined or the host cannot delete the account, and
+// can as soon as they have left or declined.
+func TestAnAccountInAGroupCallCannotBeDeletedUntilThePersonIsOut(t *testing.T) {
+	s, pool := setup(t)
+	ctx := context.Background()
+	host := register(t, s, "hosty")
+	var guests []Session
+	for _, n := range []string{"inviteda", "joinedbb", "decliner"} {
+		g := register(t, s, n)
+		connectUsers(t, pool, host.User.ID, g.User.ID)
+		guests = append(guests, g)
+	}
+	store := calls.NewStore(pool)
+	g, err := store.StartGroup(ctx, "", host.User.ID, []string{guests[0].User.ID, guests[1].User.ID, guests[2].User.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.AcceptGroup(ctx, g.ID, guests[1].User.ID); err != nil {
+		t.Fatal(err)
+	}
+	for name, who := range map[string]string{"host": host.User.ID, "ringing": guests[0].User.ID, "joined": guests[1].User.ID} {
+		if err := s.DeleteAccount(ctx, Identity{UserID: who}, pw); !errors.Is(err, ErrInCall) {
+			t.Fatalf("%s: want ErrInCall, got %v", name, err)
+		}
+	}
+	if _, err := store.DeclineGroup(ctx, g.ID, guests[2].User.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.DeleteAccount(ctx, Identity{UserID: guests[2].User.ID}, pw); err != nil {
+		t.Fatalf("after declining: %v", err)
+	}
+	if _, err := store.Leave(ctx, g.ID, guests[1].User.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.DeleteAccount(ctx, Identity{UserID: guests[1].User.ID}, pw); err != nil {
+		t.Fatalf("after leaving: %v", err)
+	}
+}
+
 func TestOperatorResetEndsEveryLoginClearsTheLockAndSetsTheNewPassword(t *testing.T) {
 	s, pool := setup(t)
 	ctx := context.Background()

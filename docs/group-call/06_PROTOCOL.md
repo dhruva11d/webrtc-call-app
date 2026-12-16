@@ -68,13 +68,15 @@ All use `Authorization: Bearer TICKET`.
 | Method and path | Purpose |
 |---|---|
 | `POST /simulcast?room&user` | uplink offer (exists, unchanged) |
-| `POST /simulcast-down?room` | **new**: the client's downlink offer with 10 audio and 10 video receive-only lines, all audio first and then all video: slot k is audio line k and video line 10+k (the line's `mid` number, in creation order). The server also names each track's stream `seatK`. Header `X-Sub-Id` |
+| `POST /simulcast-down?room&user` | **new**: the client's downlink offer with 10 audio and 10 video receive-only lines, all audio first and then all video: slot k is audio line k and video line 10+k (the line's `mid` number, in creation order). The server also names each track's stream `seatK`. Header `X-Sub-Id` |
 | `POST /simulcast-want` | **new**: body `{sub, want: [{seat, tier, pinned}]}` where `tier` is `full` (one large tile), `main`, `grid` or `hidden`; the full list replaces the old one; at most 5 per second per downlink; answers 204 |
 | `/simulcast-sub`, `/simulcast-select` | unchanged, for old apps and direct calls from old apps |
 
+**Built in G2** as described, with `user` (the caller's own `publish_as`) on `simulcast-down` so that the server knows whose seat to leave empty, `/simulcast-sub` refused in group rooms, and 1:1 rooms still limited to 2 publishers (group rooms are bounded by their seats). `PROTOCOL.md` section 10 says what the server really does.
+
 The ticket's rules are unchanged: one room, one name, 5 minutes, renewed with `call.media`. The media server does not
-decide who may join; it checks the ticket. `room-capacity` becomes 10. Removing a person closes their uplink and
-downlink immediately (`CloseParticipant(room, name)`).
+decide who may join; it checks the ticket and the seats the call server gave it (`SetSeats`). Removing a person closes
+their uplink and downlink immediately.
 
 ## 6. Join link
 - Form: `https://DOMAIN/join#CALLID.TOKEN`. The part after `#` is never sent to a server, so it is in no log
@@ -173,3 +175,13 @@ per device; `GET /v1/e2ee/keys` 60 per minute per person.
 
 **Compatibility.** No existing message changes. An app without `e2ee` is never sent a `call.key*` message and is refused
 encrypted calls (`e2ee_required`); both are in the contract fixtures (T-PROTO-01).
+
+## 12. As built in G1 (differences from the text above)
+The merged, current text is `../PROTOCOL.md` section 10. Where this file and the code differ, these are the decisions:
+- Flag off answers `unavailable` (not `bad_request`), as `13_RELEASE_OPS.md` says.
+- `not_in_call` is not used yet: a person who is not in the call, or is only invited, gets `not_found`, the same answer as for a call that does not exist, so nothing leaks.
+- `call.invite` is answered with `call.state` (`kind: "group"`, and `busy` when the invitee is in another call), not with a new message type.
+- `call.participants` and `open_call` also carry `state`, so a snapshot alone tells whether the call is still ringing.
+- A person who is out of a call that goes on (ring ran out, media lost 30 s) gets `call.state` `ended` with `missed` or `dropped`; everyone in a call that ends gets the call's `end_reason`, except people still being rung, who get `cancelled`.
+- `call.cancel` on a group call is a leave by the host while the call is `ringing`; after anyone has joined it is `bad_request`.
+- `update_required` carries `users`. Only people the asker is connected to are checked.

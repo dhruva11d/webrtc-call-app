@@ -50,6 +50,8 @@ type simSub struct {
 
 	mime       string
 	mismatched atomic.Bool
+	// slot marks a line of a group downlink: it has no connection, estimator or control endpoints of its own.
+	slot bool
 }
 
 func (s *simSub) warnMismatch(publisherMime string) {

@@ -112,7 +112,16 @@ func (rs *roomSet) closeRoom(room string) int {
 			delete(rs.regs, key)
 		}
 	}
+	group := rs.groups[room]
+	if group != nil {
+		rs.shut(room)
+	}
 	rs.mu.Unlock()
+	if group != nil {
+		for _, d := range group.downs {
+			d.close()
+		}
+	}
 
 	var pcs []*webrtc.PeerConnection
 	for _, r := range regs {

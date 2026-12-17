@@ -7,12 +7,14 @@ import (
 	"log"
 	"net"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/pion/ice/v4"
 	"github.com/pion/interceptor"
 	"github.com/pion/interceptor/pkg/cc"
 	"github.com/pion/interceptor/pkg/gcc"
+	"github.com/pion/interceptor/pkg/nack"
 	"github.com/pion/webrtc/v4"
 
 	"call-app/internal/netem"
@@ -98,7 +100,7 @@ func NewRigAt(initial int) (*Rig, error) {
 	if err := webrtc.ConfigureTWCCHeaderExtensionSender(m, ir); err != nil {
 		return nil, err
 	}
-	if err := webrtc.RegisterDefaultInterceptors(m, ir); err != nil {
+	if err := addDefaultInterceptors(m, ir); err != nil {
 		return nil, err
 	}
 	raw, err := ListenUDP()
@@ -116,6 +118,32 @@ func NewRigAt(initial int) (*Rig, error) {
 	}
 	api := webrtc.NewAPI(webrtc.WithMediaEngine(m), webrtc.WithInterceptorRegistry(ir), webrtc.WithSettingEngine(se))
 	return &Rig{API: api, Estimator: ch, Shaper: shaper, Mux: mux}, nil
+}
+
+// Voice is resent too, but Pion's default history of 1024 packets is 20 s of it, kept for every person every viewer
+// hears: two thirds of the server's memory in a 10-person call. 128 packets are 2.5 s.
+const voiceResendPackets = 128
+
+func addDefaultInterceptors(m *webrtc.MediaEngine, ir *interceptor.Registry) error {
+	resends := func(voice bool) func(*interceptor.StreamInfo) bool {
+		return func(info *interceptor.StreamInfo) bool {
+			if strings.HasPrefix(strings.ToLower(info.MimeType), "audio/") != voice {
+				return false
+			}
+			for _, fb := range info.RTCPFeedback {
+				if fb.Type == "nack" && fb.Parameter == "" {
+					return true
+				}
+			}
+			return false
+		}
+	}
+	voice, err := nack.NewResponderInterceptor(nack.ResponderSize(voiceResendPackets), nack.ResponderStreamsFilter(resends(true)))
+	if err != nil {
+		return err
+	}
+	ir.Add(voice)
+	return webrtc.RegisterDefaultInterceptorsWithOptions(m, ir, webrtc.WithNackResponderOptions(nack.ResponderStreamsFilter(resends(false))))
 }
 
 func TakeEstimator(ch <-chan cc.BandwidthEstimator) (cc.BandwidthEstimator, error) {

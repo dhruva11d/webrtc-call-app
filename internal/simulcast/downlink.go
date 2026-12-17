@@ -89,7 +89,7 @@ type slotOut struct {
 
 	audioMu  sync.Mutex
 	audioGen uint64
-	audioRW  rtprewrite.Rewriter
+	voice    voiceNumbering
 }
 
 func (rs *roomSet) group(room string) *groupRoom {
@@ -289,7 +289,7 @@ func (d *downlink) assign(k int, name string) {
 	slot.audioMu.Lock()
 	slot.audioGen++
 	gen := slot.audioGen
-	slot.audioRW.BeginSource()
+	slot.voice.rw.BeginSource()
 	slot.audioMu.Unlock()
 	slot.source, slot.sub = name, nil
 	if name == "" {
@@ -317,7 +317,7 @@ func (d *downlink) newSlotSub(k int, gen uint64, numbering rtprewrite.Rewriter, 
 		}
 		out := *p
 		out.Header.Extension, out.Header.Extensions = false, nil
-		slot.audioRW.Rewrite(&out, time.Now())
+		slot.voice.number(&out, time.Now())
 		return slot.audio(&out)
 	}
 	numbering.BeginSource()
@@ -557,7 +557,7 @@ func (d *downlink) negotiate(offer webrtc.SessionDescription) (*webrtc.SessionDe
 	}
 	video := webrtc.RTPCodecCapability{MimeType: webrtc.MimeTypeVP8, ClockRate: 90000}
 	for k := range d.slots {
-		d.slots[k] = &slotOut{audioRW: rtprewrite.Rewriter{Rate: 48000}}
+		d.slots[k] = &slotOut{voice: newVoiceNumbering()}
 	}
 	add := func(c webrtc.RTPCodecCapability, kind string, k int) (func(*rtp.Packet) error, *webrtc.RTPSender, error) {
 		track, err := webrtc.NewTrackLocalStaticRTP(c, kind, "seat"+string(rune('0'+k)))

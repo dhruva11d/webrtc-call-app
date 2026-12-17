@@ -5,10 +5,12 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
+	"github.com/pion/rtp"
 	"log"
 	"net/http"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/pion/rtcp"
@@ -120,7 +122,15 @@ func SubscribeHandler(auth *roomauth.Auth) http.HandlerFunc {
 		rand.Read(buf)
 		sub := &simSub{id: hex.EncodeToString(buf), room: room, reg: sim, pc: pc, est: est, shaper: rig.Shaper, mux: rig.Mux, done: make(chan struct{}), mime: capab.MimeType}
 		if audioTrack != nil {
-			sub.audioWrite = audioTrack.WriteRTP
+			var mu sync.Mutex // an old and a new connection of the publisher can deliver at once
+			voice := newVoiceNumbering()
+			sub.audioWrite = func(p *rtp.Packet) error {
+				mu.Lock()
+				defer mu.Unlock()
+				out := *p
+				voice.number(&out, time.Now())
+				return audioTrack.WriteRTP(&out)
+			}
 			sub.audioRED, sub.opusPT = redundant, opusPT
 		}
 		sub.sel = &selector{

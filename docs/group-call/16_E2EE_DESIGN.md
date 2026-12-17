@@ -198,6 +198,9 @@ Four things that the design did not say and the build needs:
 4. **A client never turns encryption off for a call it knows is encrypted**, whatever a later ticket says (P110).
 5. **A key is given to and taken from only a person and device that are in the call**, because those are what the pins and
    the security code cover. Sender and asker are named by the server (P111).
+6. **The highest epoch of each call is stored on the device** (the last 50 calls). After a reload or an app restart a
+   replayed older key is refused, the call is still known to be encrypted, and a key leader makes its next key above what
+   it used before (P112, G7 review).
 
 ## 8. Rules for building it (also in `14`)
 1. Platform primitives only. No custom cipher, no custom key derivation.

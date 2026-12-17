@@ -160,3 +160,20 @@ Download at 3 main tiles: about 1.7 Mbps, which is about **0.75 GB per hour**. U
   so they are limited to `MAX_TCP_PEERS` and get factor 0.6 on their estimate (`17` section 3.3).
 - The load tool (`11` section 4) sends random bytes after the unencrypted frame start, so it loads the server exactly as encrypted
   media would.
+
+## 8. Measured in G7 (2026-12-16 and 17, development PC with 8 cores, loopback, synthetic media)
+
+One call of 10 people, 10 minutes, all three layers sent, 3 main tiles per viewer, 3 people talking in turn, no silence
+suppression. How it was measured and what it does not show: `reports/G7.md`.
+
+| NFR | Target | Measured |
+|---|---|---|
+| NFR-04 forwarding delay | under 30 ms p95 | 1 ms p95, 4 ms p99 |
+| NFR-10 people in one call | 10 | 10, no video packet lost of 1,294,729 |
+| NFR-12 CPU | under 70% of the machine | 10.7% of this PC (86% of one core). **Not measured on the real server** |
+| NFR-13 memory | under 350 MB | 242 MB peak (565 MB before the fix of P113) |
+| NFR-14 traffic in plus out | under 60 Mbps | 41.5 Mbps (22.2 in, 19.3 out) |
+| NFR-15 back after a restart | under 20 s | 5 s, with 5 browsers and encryption on |
+| NFR-27 names on controls, web | 100% | 100% on the 8 screens the browser test visits |
+
+NFR-11: a cap of 30 is three full calls, about 700 MB. On a server with 1 GB or less, use 20.

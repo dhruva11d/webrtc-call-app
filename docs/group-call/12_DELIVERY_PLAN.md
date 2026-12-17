@@ -59,6 +59,8 @@ Item 9 (messages and `hello` capabilities) is done: `internal/events/group.go` (
 
 **G6a status (2026-12-16):** built, off by default (`E2EE_CALLS`): migration `0005`, device keys, key relay, key leader, epochs and rekey, frame encryption in the web and Android apps, lock states, security code and key-change warning. Checked: Go tests with a database, web unit tests, Android unit tests, five Chrome users with encryption on, and the Android app on an emulator against Chrome (1:1 both directions with voice and video, a group of three, a rekey). Not checked: a real phone, a release APK, CPU and battery, loss and delay with encryption, two phones together. Open: the security review and your own read of the key-handling code (`16` section 8, rule 4), and the metrics of `13` section 14.
 
+**G7 status (2026-12-17, `reports/G7.md`):** done on the development PC: load tool (`tools/groupload`), T-LOAD-01, 02, 04, 05, T-SEC-06, T-A11Y-01, T-CHAOS-01 with 5 browsers, the loss half of T-CHAOS-03. Fixed: voice lost after a reconnect (P114), resend memory (P113), key replay after a reload (P112). Open: the phone tests, the load run on the real server, the 60-minute soak.
+
 *Size is **focused working days with AI help, plus or minus 40%**. It is the least certain number in this plan. About
 69 to 87 days in total with end-to-end encryption and the TCP path (75 to 95 if TURN over TLS on 443 is also built); at part-time pace that is roughly 14 to 18 calendar weeks. Before ADR 22 and 23 it was 52 to 66. G0 exists to shrink the
 uncertainty of G2 early.
